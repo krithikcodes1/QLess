@@ -1,0 +1,148 @@
+import mongoose, { mongo } from "mongoose";
+import { randomUUID } from "node:crypto";
+import type { Shop, MenuItem, Order, BasketLine } from "@qless/shared";
+export type Session = mongo.ClientSession;
+export type User = {
+  _id: string;
+  email: string;
+  version?: number;
+  passwordHash: string;
+  pinHash: string;
+  role: "student" | "admin" | "counter";
+  attempts: number;
+  lockedUntil: number;
+  balance: number;
+  qr: string;
+};
+export type Intent = {
+  _id: string;
+  shopId?: string;
+  customerId: string;
+  amount: number;
+  deadline?: number;
+  items?: BasketLine[];
+  weight?: number;
+  expiresAt: number;
+  callbackDue?: boolean;
+  refunded?: number;
+  state: "FAILED" | "PENDING" | "PAID" | "REFUNDED" | "EXPIRED";
+  orderId?: string;
+};
+export function db() {
+  const c = <T extends mongo.Document>(name: string) =>
+    mongoose.connection.db!.collection<T>(name);
+  return {
+    campus: c<{
+      _id: string;
+      name: string;
+      dailyLimit: number;
+      balanceLimit: number;
+    }>("campus"),
+    requests: c<{ _id: string; ownerId: string; name: string; at: number }>(
+      "requests",
+    ),
+    challenges: c<{
+      _id: string;
+      sent: number;
+      expires: Date;
+      hash: string;
+      remaining: number;
+    }>("challenges"),
+    users: c<User>("users"),
+    shops: c<Shop>("shops"),
+    menu: c<MenuItem>("menu"),
+    orders: c<Order>("orders"),
+    intents: c<Intent>("intents"),
+    ledger: c<{
+      _id: string;
+      userId: string;
+      delta: number;
+      handlingMs?: number;
+      waitMs?: number;
+      ref: string;
+      actor: string;
+      at: number;
+      kind: "cash" | "online" | "purchase" | "refund";
+    }>("ledger"),
+    receipts: c<{ _id: string; hash: string; result: unknown }>("receipts"),
+    counters: c<{ _id: string; seq: number }>("counters"),
+    audit: c<{
+      _id: string;
+      shopId: string;
+      actor: string;
+      action: string;
+      at: number;
+      detail: unknown;
+    }>("audit"),
+  };
+}
+export async function connect(uri: string) {
+  await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
+  const d = db();
+  const hello = await mongoose.connection.db!.admin().command({ hello: 1 });
+  if (!hello.setName && hello.msg !== "isdbgrid")
+    throw Error("QLess requires a MongoDB replica set");
+  await Promise.all([
+    d.challenges.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
+    d.users.createIndex({ email: 1 }, { unique: true }),
+    d.users.createIndex({ qr: 1 }, { unique: true }),
+    d.shops.createIndex({ code: 1 }, { unique: true }),
+    d.menu.createIndex({ shopId: 1 }),
+    d.orders.createIndex({ shopId: 1, day: 1, token: 1 }, { unique: true }),
+    d.orders.createIndex({ shopId: 1, deadline: 1, status: 1 }),
+    d.orders.createIndex({ shopId: 1, status: 1, deadline: 1, createdAt: 1 }),
+    d.orders.createIndex({ "refunds.state": 1 }, { sparse: true }),
+    d.orders.createIndex({ customerId: 1, createdAt: -1 }),
+    d.orders.createIndex({ status: 1, expiresAt: 1 }),
+    d.ledger.createIndex({ userId: 1, at: -1 }),
+    d.intents.createIndex({ shopId: 1, state: 1, expiresAt: 1 }),
+    d.audit.createIndex({ shopId: 1, at: -1 }),
+    d.receipts.createIndex({ hash: 1 }),
+    d.counters.createIndex({ seq: 1 }),
+  ]);
+}
+export const transaction = <T>(fn: (session: Session) => Promise<T>) =>
+  mongoose.connection.transaction(fn, {
+    readPreference: "primary",
+    writeConcern: { w: "majority" },
+  });
+export class Problem extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    public details?: unknown,
+  ) {
+    super(code);
+  }
+}
+export function ensure(
+  value: unknown,
+  code: string,
+  status = 409,
+  details?: unknown,
+): asserts value {
+  if (!value) throw new Problem(status, code, details);
+}
+// All mutations affecting admission write the same shop document first. MongoDB
+// retries conflicting snapshots, including bookings for different deadlines.
+export async function lockShop(shopId: string, session: Session) {
+  const shop = await db().shops.findOneAndUpdate(
+    { _id: shopId },
+    { $inc: { revision: 1 } },
+    { session, returnDocument: "after" },
+  );
+  ensure(shop, "SHOP_NOT_FOUND", 404);
+  return shop;
+}
+export async function audit(
+  shopId: string,
+  actor: string,
+  action: string,
+  detail: unknown,
+  session: Session,
+) {
+  await db().audit.insertOne(
+    { _id: randomUUID(), shopId, actor, action, at: Date.now(), detail },
+    { session },
+  );
+}

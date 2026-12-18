@@ -1,0 +1,73 @@
+export const dishes = [
+  [
+    "Crispy Chicken Burger",
+    "Burgers",
+    "Crunchy chicken, cheddar, lettuce and smoky mayo in a brioche bun.",
+    145,
+    5,
+  ],
+  [
+    "Grilled Club Sandwich",
+    "Sandwiches",
+    "Toasted layers of fresh vegetables, cheese and green chutney.",
+    85,
+    3,
+  ],
+  [
+    "Iced Latte",
+    "Coffee",
+    "Double espresso with chilled milk over ice.",
+    90,
+    2,
+  ],
+  ["Cappuccino", "Coffee", "Rich espresso under velvety steamed milk.", 75, 2],
+  [
+    "Paneer Tikka Rice",
+    "Rice bowls",
+    "Charred paneer, basmati rice, pickled onion and coriander.",
+    130,
+    5,
+  ],
+  [
+    "Masala Dosa",
+    "South Indian",
+    "Crisp rice crêpe with spiced potatoes and coconut chutney.",
+    70,
+    4,
+  ],
+  [
+    "Avocado Power Bowl",
+    "Salads",
+    "Greens, avocado, grains and a lemon dressing.",
+    155,
+    4,
+  ],
+  [
+    "Mango Smoothie",
+    "Smoothies",
+    "Ripe mango blended with yogurt and a hint of cardamom.",
+    85,
+    2,
+  ],
+  [
+    "Peri Peri Fries",
+    "Snacks",
+    "Golden fries dusted with chilli and garlic seasoning.",
+    60,
+    2,
+  ],
+  [
+    "Punjabi Samosa",
+    "Snacks",
+    "Two flaky pastries filled with potato and peas, with mint chutney.",
+    40,
+    2,
+  ],
+] as const;
+export const outlets = [
+  { code: "CB", name: "Campus Bites", foods: [0, 8, 1, 2], capacity: 60 },
+  { code: "CC", name: "The Coffee Corner", foods: [2, 3, 1, 7], capacity: 40 },
+  { code: "SS", name: "Spice Station", foods: [4, 5, 9, 7], capacity: 55 },
+  { code: "GB", name: "Green Bowl", foods: [6, 7, 4, 1], capacity: 45 },
+  { code: "QS", name: "Quick Snacks", foods: [8, 9, 0, 2], capacity: 50 },
+];
