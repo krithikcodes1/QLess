@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: qless
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DEMO_MODE
+        value: "true"
+      - key: SIMULATED_GATEWAY
+        value: "true"
+      - key: COLLEGE_DOMAIN
+        value: campus.test
+      - key: JWT_SECRET
+        generateValue: true
+      - key: MONGODB_URI
+        sync: false

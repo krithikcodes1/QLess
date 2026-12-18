@@ -21,7 +21,7 @@ export function identity(
       .parse(req.body);
     const _id = purpose + ":" + address,
       code = randomInt(1000000).toString().padStart(6, "0");
-    const preview = cfg.simulator && !cfg.secure;
+    const preview = cfg.simulator && (!cfg.secure || !!cfg.demo);
     ensure(preview || cfg.relay, "CAMPUS_EMAIL_UNAVAILABLE", 503);
     const challenges = db().challenges;
     const issued = await challenges.findOneAndUpdate(

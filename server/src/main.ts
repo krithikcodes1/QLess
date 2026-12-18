@@ -2,7 +2,8 @@ import "dotenv/config";
 import { pathToFileURL } from "node:url";
 import mongoose from "mongoose";
 import { createApp } from "./app.ts";
-import { connect } from "./db.ts";
+import { connect, db } from "./db.ts";
+import { seed } from "./seed.ts";
 import type { Config } from "./auth.ts";
 export async function start(
   uri: string,
@@ -10,9 +11,17 @@ export async function start(
   cleanup?: () => Promise<void>,
 ) {
   await connect(uri);
+  if (
+    cfg.demo &&
+    !(await db().users.countDocuments()) &&
+    !(await db().shops.countDocuments())
+  ) {
+    await seed(cfg.domain);
+  }
   const { server, tick, io } = createApp(cfg);
   const port = Number(process.env.PORT || 4000);
-  const host = cfg.secure ? "0.0.0.0" : "127.0.0.1";
+  const host =
+    process.env.HOST || (cfg.secure || cfg.demo ? "0.0.0.0" : "127.0.0.1");
   let running = false;
   const timer = setInterval(async () => {
     if (running) return;
@@ -45,21 +54,28 @@ if (
     MONGODB_URI,
     JWT_SECRET,
     CLIENT_ORIGIN,
+    RENDER_EXTERNAL_URL,
     COLLEGE_DOMAIN,
     NODE_ENV,
     SIMULATED_GATEWAY,
+    DEMO_MODE,
   } = process.env;
-  const secure = NODE_ENV === "production",
-    simulator = SIMULATED_GATEWAY === "true";
+  const origin = (CLIENT_ORIGIN || RENDER_EXTERNAL_URL || "").replace(
+    /\/$/,
+    "",
+  );
+  const demo = DEMO_MODE === "true";
+  const secure = NODE_ENV === "production";
+  const simulator = SIMULATED_GATEWAY === "true" || demo;
   if (
     !MONGODB_URI ||
     !JWT_SECRET ||
     JWT_SECRET.length < 32 ||
-    !CLIENT_ORIGIN ||
+    !origin ||
     !COLLEGE_DOMAIN
   )
     throw Error("Configure .env using .env.example");
-  if (secure && simulator)
+  if (secure && !demo && simulator)
     throw Error("Simulator is restricted to local development");
   const { MAIL_RELAY_URL, MAIL_RELAY_TOKEN } = process.env;
   const relay =
@@ -68,14 +84,15 @@ if (
       : undefined;
   if (relay && new URL(relay.url).protocol !== "https:")
     throw Error("Email relay requires HTTPS");
-  if (secure && (!relay || !CLIENT_ORIGIN.startsWith("https://")))
+  if (secure && !demo && (!relay || !origin.startsWith("https://")))
     throw Error("Configure an HTTPS client origin and mail relay");
   await start(MONGODB_URI, {
     relay,
     secret: JWT_SECRET,
     domain: COLLEGE_DOMAIN,
-    origin: CLIENT_ORIGIN,
+    origin,
     secure,
     simulator,
+    demo,
   });
 }

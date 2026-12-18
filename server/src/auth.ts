@@ -79,7 +79,7 @@ export function cookie(cfg: Config, user?: User) {
         })
       : "",
     {
-      secure: cfg.secure,
+      secure: cfg.secure || cfg.origin.startsWith("https://"),
       httpOnly: true,
       sameSite: "lax",
       path: "/",

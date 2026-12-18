@@ -80,6 +80,8 @@ const key = (req: Request) => req.get("Idempotency-Key");
 export function createApp(cfg: Config) {
   const app = express(),
     server = createServer(app);
+  if (cfg.secure || cfg.origin.startsWith("https://"))
+    app.set("trust proxy", 1);
   const { io, notify, changed, delays } = realtime(server, cfg);
   const pickup = (o: Order) =>
     sign(
@@ -135,7 +137,7 @@ export function createApp(cfg: Config) {
       gateway: cfg.simulator ? "simulator" : "disabled",
     }),
   );
-  if (cfg.demo && !cfg.secure && cfg.simulator) {
+  if (cfg.demo && cfg.simulator) {
     api.post("/auth/demo", sensitive, async (req, res) => {
       const account = z
         .enum(["student", "kitchen", "owner", "counter", "admin"])
@@ -940,7 +942,7 @@ export function createApp(cfg: Config) {
       .toArray();
     res.json({ sales, funds });
   });
-  if (cfg.secure || process.env.SERVE_WEB === "true") {
+  if (cfg.secure || cfg.demo || process.env.SERVE_WEB === "true") {
     const root = fileURLToPath(new URL("../../client/dist/", import.meta.url));
     app.use(express.static(root));
     app.get(/^\/(?!api(?:\/|$)|socket\.io(?:\/|$)).*/, (_req, res) =>
