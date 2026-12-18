@@ -209,39 +209,41 @@ export function Staff() {
                     >
                       {["Start preparing", "Mark ready", "Scan to collect"][i]}
                     </button>
-                    {i < 2 && <Adjust order={o} />}
-                    {!o.customerId.startsWith("guest:") && (
-                      <Editor
-                        button="Replace QR"
-                        title={"Replace " + o.token + "?"}
-                        submit="Invalidate old QR and replace"
-                        save={async (f) =>
-                          replace(
-                            await api<Receipt>(
-                              base + "/orders/" + o._id + "/reissue",
-                              {
-                                email: f.get("email"),
-                                reason: f.get("reason"),
-                                checked: f.has("checked"),
-                              },
-                            ),
-                          )
-                        }
-                      >
-                        <label>
-                          Email or register no on campus ID
-                          <input name="email" type="text" required />
-                        </label>
-                        <label>
-                          Reason
-                          <input name="reason" minLength={3} required />
-                        </label>
-                        <label>
-                          <input type="checkbox" name="checked" required /> I
-                          checked the student's campus ID in person.
-                        </label>
-                      </Editor>
-                    )}
+                    <div className="row between">
+                      {i < 2 && <Adjust order={o} />}
+                      {!o.customerId.startsWith("guest:") && (
+                        <Editor
+                          button="Replace QR"
+                          title={"Replace " + o.token + "?"}
+                          submit="Invalidate old QR and replace"
+                          save={async (f) =>
+                            replace(
+                              await api<Receipt>(
+                                base + "/orders/" + o._id + "/reissue",
+                                {
+                                  email: f.get("email"),
+                                  reason: f.get("reason"),
+                                  checked: f.has("checked"),
+                                },
+                              ),
+                            )
+                          }
+                        >
+                          <label>
+                            Email or register no on campus ID
+                            <input name="email" type="text" required />
+                          </label>
+                          <label>
+                            Reason
+                            <input name="reason" minLength={3} required />
+                          </label>
+                          <label>
+                            <input type="checkbox" name="checked" required /> I
+                            checked the student's campus ID in person.
+                          </label>
+                        </Editor>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
