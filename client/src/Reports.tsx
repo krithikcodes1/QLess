@@ -5,7 +5,7 @@ import { Editor } from "./Adjust";
 import { Link } from "react-router-dom";
 import { QRCodeSVG } from "qrcode.react";
 
-type Account = { _id: string; email: string; role: string };
+type Account = { _id: string; email: string; registerNo?: string; role: string };
 type Summary = {
   id: string;
   name: string;
@@ -338,7 +338,8 @@ export function Directory() {
         {users.map((u) => (
           <div className="row between foodline" key={u._id}>
             <span>
-              {u.email} · {u.role}
+              {u.email}
+              {u.registerNo ? " · " + u.registerNo : ""} · {u.role}
             </span>
             {u._id !== user?.id && (
               <Editor

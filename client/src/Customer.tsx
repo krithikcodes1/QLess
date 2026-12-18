@@ -354,7 +354,7 @@ export function Checkout({
   walkin?: boolean;
 }) {
   const pad = useRef<HTMLDialogElement>(null);
-  const { user, shops, online, demo, domain, simulator } = useApp(),
+  const { user, shops, online, demo, simulator } = useApp(),
     nav = useNavigate();
   const { run, busy } = useAction(),
     [pin, setPin] = useState(""),
@@ -417,13 +417,7 @@ export function Checkout({
             {
               ...body,
               pin,
-              ...(walkin
-                ? {
-                    email: email.includes("@")
-                      ? email
-                      : email.trim() + "@" + domain,
-                  }
-                : {}),
+              ...(walkin ? { email: email.trim() } : {}),
             },
             "POST",
             key,
@@ -576,9 +570,10 @@ export function Checkout({
             ))}
           {walkin && (
             <label>
-              Campus ID or student email
+              Register no or student email
               <input
                 name="studentId"
+                placeholder="e.g. 2025506094 or email"
                 value={email}
                 onChange={(e) => address(e.target.value)}
               />

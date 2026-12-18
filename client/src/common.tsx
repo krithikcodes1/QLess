@@ -38,6 +38,7 @@ export type Wallet = {
 export type Person = {
   id: string;
   email: string;
+  registerNo?: string;
   role: string;
   shops: (Store & { role: string })[];
 };
@@ -67,6 +68,8 @@ const messages: Record<string, string> = {
   ITEM_UNAVAILABLE: "An item is no longer available. Check your cart.",
   INVALID_PICKUP: "That code doesn’t match the order.",
   SHOP_PAUSED: "This kitchen has paused orders.",
+  REGISTER_NO_EXISTS: "This register number is already registered.",
+  EMAIL_EXISTS: "An account with this email already exists.",
 };
 export async function api<T = unknown>(
   path: string,

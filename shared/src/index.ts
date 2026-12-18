@@ -3,6 +3,11 @@ export { z };
 export const id = z.uuid();
 export const email = z.email().toLowerCase();
 export const pin = z.string().regex(/^\d{4}$/);
+export const registerNo = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-Z0-9-]{4,24}$/);
 export const login = z.strictObject({
   email,
   password: z
@@ -11,7 +16,7 @@ export const login = z.strictObject({
     .max(72)
     .refine((p) => new TextEncoder().encode(p).length <= 72),
 });
-export const register = login.extend({ pin });
+export const register = login.extend({ pin, registerNo });
 export const item = z.strictObject({
   description: z.string().trim().max(300).optional(),
   image: z

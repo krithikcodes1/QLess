@@ -25,7 +25,12 @@ export async function seed(domain: string) {
     "owner5",
   ]) {
     const u = await createUser(
-      { email: name + "@" + domain, password, pin },
+      {
+        email: name + "@" + domain,
+        password,
+        pin,
+        ...(name === "student" ? { registerNo: "2025506001" } : {}),
+      },
       name === "admin" || name === "counter" ? name : "student",
     );
     accounts[name] = u._id;

@@ -569,8 +569,20 @@ export function createApp(cfg: Config) {
       email: address,
       pin,
       ...input
-    } = checkout.extend({ email }).parse(req.body);
-    const u = await db().users.findOne({ email: address, role: "student" });
+    } = checkout
+      .extend({ email: z.string().trim().min(1).max(120) })
+      .parse(req.body);
+    const u = await db().users.findOne({
+      role: "student",
+      ...(address.includes("@")
+        ? { email: address.toLowerCase() }
+        : {
+            $or: [
+              { registerNo: address.toUpperCase() },
+              { email: (address + "@" + cfg.domain).toLowerCase() },
+            ],
+          }),
+    });
     ensure(u, "UNKNOWN_STUDENT", 404);
     await checkPin(u, pin);
     const { value, replay } = await serialize(shop._id, () =>
@@ -659,7 +671,7 @@ export function createApp(cfg: Config) {
       orderId = id.parse(req.params.orderId);
     const input = z
       .strictObject({
-        email,
+        email: z.string().trim().min(1).max(120),
         checked: z.literal(true),
         reason: z.string().trim().min(3).max(120),
       })
@@ -667,7 +679,12 @@ export function createApp(cfg: Config) {
     const updated = await transaction(async (session) => {
       staff(await lockShop(shopId, session), u);
       const account = await db().users.findOne(
-        { email: input.email },
+        {
+          $or: [
+            { email: input.email.toLowerCase() },
+            { registerNo: input.email.toUpperCase() },
+          ],
+        },
         { session },
       );
       ensure(account, "CHECK_STUDENT_ID", 403);

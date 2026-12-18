@@ -5,6 +5,7 @@ export type Session = mongo.ClientSession;
 export type User = {
   _id: string;
   email: string;
+  registerNo?: string;
   version?: number;
   passwordHash: string;
   pinHash: string;
@@ -85,6 +86,7 @@ export async function connect(uri: string) {
   await Promise.all([
     d.challenges.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
     d.users.createIndex({ email: 1 }, { unique: true }),
+    d.users.createIndex({ registerNo: 1 }, { unique: true, sparse: true }),
     d.users.createIndex({ qr: 1 }, { unique: true }),
     d.shops.createIndex({ code: 1 }, { unique: true }),
     d.menu.createIndex({ shopId: 1 }),

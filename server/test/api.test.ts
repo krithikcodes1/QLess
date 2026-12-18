@@ -100,8 +100,12 @@ afterAll(async () => {
   await mongoose.disconnect();
   await rs?.stop();
 });
-test("college sign-up, login, protected queue and PIN cooldown", async () => {
-  const data = { email: "new@campus.test", ...credentials };
+test("open email sign-up with unique registerNo, login, protected queue and PIN cooldown", async () => {
+  const data = {
+    email: "new@gmail.com",
+    registerNo: "2025506094",
+    ...credentials,
+  };
   await api
     .post("/api/auth/register")
     .send({ ...data, role: "admin" })
@@ -115,12 +119,32 @@ test("college sign-up, login, protected queue and PIN cooldown", async () => {
   ).body.previewCode;
   await api
     .post("/api/auth/register")
+    .send({ ...data, registerNo: undefined, code })
+    .expect(400);
+  const reg = await api
+    .post("/api/auth/register")
     .send({ ...data, code })
     .expect(201);
+  expect(reg.body.registerNo).toBe("2025506094");
   await api
     .post("/api/auth/register")
     .send({ ...data, code })
     .expect(403);
+  const dupCode = (
+    await api
+      .post("/api/auth/challenge")
+      .send({ email: "other@yahoo.com", purpose: "register" })
+      .expect(200)
+  ).body.previewCode;
+  await api
+    .post("/api/auth/register")
+    .send({
+      email: "other@yahoo.com",
+      registerNo: "2025506094",
+      ...credentials,
+      code: dupCode,
+    })
+    .expect(409);
   const agent = supertest.agent(server);
   await agent
     .post("/api/auth/login")

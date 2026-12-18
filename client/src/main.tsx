@@ -41,7 +41,7 @@ import "@fontsource-variable/inter/index.css";
 import "@fontsource-variable/manrope/index.css";
 import "./style.css";
 function SignIn() {
-  const { demo, domain, cart, message } = useApp(),
+  const { demo, cart, message } = useApp(),
     { run, busy } = useAction(),
     nav = useNavigate();
   const [register, toggle] = useState(false);
@@ -97,15 +97,29 @@ function SignIn() {
           </h2>
           <form key={String(recover) + register} onSubmit={submit}>
             <label>
-              Campus email
+              Email
               <input
                 required
                 type="email"
                 name="email"
                 onChange={() => setInbox("")}
-                placeholder={"name@" + domain}
+                placeholder="you@example.com"
               />
             </label>
+            {register && (
+              <label>
+                Register number
+                <input
+                  required
+                  name="registerNo"
+                  minLength={4}
+                  maxLength={24}
+                  pattern={"[A-Za-z0-9\\-]{4,24}"}
+                  placeholder="e.g. 2025506094"
+                  title="4 to 24 letters, numbers, or hyphens"
+                />
+              </label>
+            )}
             <label>
               {recover ? "New password" : "Password"}
               <input
@@ -146,7 +160,7 @@ function SignIn() {
                       setInbox(
                         r.previewCode
                           ? "Demo inbox · " + r.previewCode
-                          : "Check your campus email. The code expires in 10 minutes.",
+                          : "Check your email. The code expires in 10 minutes.",
                       );
                     });
                   }}
@@ -232,6 +246,7 @@ function Profile() {
   return (
     <div className="panel narrow">
       <h3>{user.email}</h3>
+      {user.registerNo && <p>Register no · {user.registerNo}</p>}
       <p>Main campus · {user.role}</p>
       {user.shops.map((s) => (
         <Link className="role" key={s._id} to={"/staff/" + s._id}>

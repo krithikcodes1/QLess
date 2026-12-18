@@ -229,8 +229,8 @@ export function Staff() {
                         }
                       >
                         <label>
-                          Email on campus ID
-                          <input name="email" type="email" required />
+                          Email or register no on campus ID
+                          <input name="email" type="text" required />
                         </label>
                         <label>
                           Reason

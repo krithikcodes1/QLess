@@ -43,7 +43,8 @@ try {
   const signup = await page(360);
   await signup.goto(base + "/signin");
   await btn(signup, "New student? Create account");
-  await signup.locator("input[name=email]").fill("newstudent@campus.test");
+  await signup.locator("input[name=email]").fill("newstudent@gmail.com");
+  await signup.locator("input[name=registerNo]").fill("2025506094");
   await signup.locator("input[name=password]").fill("signup-test");
   await signup.locator("input[name=pin]").fill("0962");
   await btn(signup, "Send verification code");

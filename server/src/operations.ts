@@ -136,7 +136,7 @@ export function operations(api: Router, cfg: Config, io: Server) {
     await current(req, cfg, "admin");
     res.json(
       await db()
-        .users.find({}, { projection: { email: 1, role: 1 } })
+        .users.find({}, { projection: { email: 1, registerNo: 1, role: 1 } })
         .sort({ email: 1 })
         .toArray(),
     );

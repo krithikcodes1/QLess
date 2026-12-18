@@ -3,7 +3,7 @@ import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { parse, serialize } from "cookie";
 import type { Request, Response } from "express";
-import { login, register, z, type Shop } from "@qless/shared";
+import { login, z, type Shop } from "@qless/shared";
 import { db, ensure, type User } from "./db.ts";
 
 export type Config = {
@@ -24,12 +24,13 @@ export function matches(a: string, b: string) {
   );
 }
 export async function createUser(
-  input: z.infer<typeof register>,
+  input: z.infer<typeof login> & { pin: string; registerNo?: string },
   role: User["role"] = "student",
 ) {
   const user: User = {
     _id: randomUUID(),
     email: input.email,
+    ...(input.registerNo ? { registerNo: input.registerNo } : {}),
     passwordHash: await bcrypt.hash(input.password, 10),
     pinHash: await bcrypt.hash(input.pin, 10),
     role,
@@ -87,7 +88,12 @@ export function cookie(cfg: Config, user?: User) {
   );
 }
 export function profile(u: User) {
-  return { id: u._id, email: u.email, role: u.role };
+  return {
+    id: u._id,
+    email: u.email,
+    role: u.role,
+    ...(u.registerNo ? { registerNo: u.registerNo } : {}),
+  };
 }
 export async function loginUser(req: Request, res: Response, cfg: Config) {
   const input = login.parse(req.body);
