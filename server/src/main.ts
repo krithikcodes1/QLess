@@ -1,9 +1,11 @@
 import "dotenv/config";
+import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import mongoose from "mongoose";
 import { createApp } from "./app.ts";
 import { connect, db } from "./db.ts";
 import { seed } from "./seed.ts";
+import { logEvent, withDistributedLock } from "./infra.ts";
 import type { Config } from "./auth.ts";
 export async function start(
   uri: string,
@@ -22,20 +24,23 @@ export async function start(
   const port = Number(process.env.PORT || 4000);
   const host =
     process.env.HOST || (cfg.secure || cfg.demo ? "0.0.0.0" : "127.0.0.1");
+  const instanceId = randomUUID();
   let running = false;
   const timer = setInterval(async () => {
     if (running) return;
     running = true;
     try {
-      await tick();
+      await withDistributedLock("qless:tick", instanceId, 14000, tick);
     } catch (e) {
-      console.error("Job failed", e instanceof Error ? e.name : "unknown");
+      logEvent("error", "background_tick_failed", {
+        error: e instanceof Error ? e.name : "unknown",
+      });
     } finally {
       running = false;
     }
   }, 15000);
   server.listen(port, host, () =>
-    console.log("QLess API listening on " + host + ":" + port + "/api"),
+    logEvent("info", "qless_api_listening", { host, port }),
   );
   async function stop() {
     clearInterval(timer);

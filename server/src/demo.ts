@@ -1,30 +1,74 @@
+import "dotenv/config";
 import { MongoMemoryReplSet } from "mongodb-memory-server-core";
 import { randomBytes } from "node:crypto";
-import { connect } from "./db.ts";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { connect, db } from "./db.ts";
 import { start } from "./main.ts";
 import { seed } from "./seed.ts";
 import mongoose from "mongoose";
-const rs = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+
+const dbDir = path.resolve(process.cwd(), ".qless-db");
+if (!existsSync(dbDir)) mkdirSync(dbDir, { recursive: true });
+
+const secretPath = path.join(dbDir, ".jwt-secret");
+let jwtSecret = process.env.JWT_SECRET?.trim();
+if (!jwtSecret || jwtSecret.length < 32) {
+  if (existsSync(secretPath)) {
+    jwtSecret = readFileSync(secretPath, "utf8").trim();
+  } else {
+    jwtSecret = randomBytes(32).toString("hex");
+    writeFileSync(secretPath, jwtSecret, "utf8");
+  }
+}
+
+const externalUri = process.env.MONGODB_URI?.trim();
+let rs: MongoMemoryReplSet | null = null;
+let uri = externalUri || "";
+
+if (!externalUri) {
+  rs = await MongoMemoryReplSet.create({
+    replSet: {
+      count: 1,
+      storageEngine: "wiredTiger",
+    },
+    instanceOpts: [
+      {
+        dbPath: dbDir,
+      },
+    ],
+  });
+  uri = rs.getUri("qless");
+}
+
 try {
-  const uri = rs.getUri("qless");
   await connect(uri);
-  await seed("campus.test");
+  const hasUsers = await db().users.countDocuments();
+  const hasShops = await db().shops.countDocuments();
+  if (!hasUsers && !hasShops) {
+    await seed("campus.test");
+  } else {
+    console.log(
+      `Loaded persistent database (${hasUsers} users, ${hasShops} shops) from ${externalUri ? "MONGODB_URI" : ".qless-db"}`,
+    );
+  }
   await mongoose.disconnect();
+
   await start(
     uri,
     {
-      secret: randomBytes(32).toString("hex"),
-      domain: "campus.test",
+      secret: jwtSecret,
+      domain: process.env.COLLEGE_DOMAIN || "campus.test",
       origin: process.env.CLIENT_ORIGIN ?? "http://localhost:5173",
       secure: false,
       simulator: true,
       demo: true,
     },
     async () => {
-      await rs.stop();
+      if (rs) await rs.stop();
     },
   );
 } catch (e) {
-  await rs.stop();
+  if (rs) await rs.stop();
   throw e;
 }

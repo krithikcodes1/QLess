@@ -2,6 +2,8 @@ import { processRefund } from "./refunds.ts";
 import { identity } from "./identity.ts";
 import { fileURLToPath } from "node:url";
 import { operations } from "./operations.ts";
+import { mountReadinessRoutes } from "./readiness.ts";
+import { recordRequestMetric } from "./infra.ts";
 import { exceptions } from "./exceptions.ts";
 import { paymentSignature, callback } from "./payments.ts";
 import express, { type ErrorRequestHandler, type Request } from "express";
@@ -36,6 +38,7 @@ import {
 import {
   authenticate,
   current,
+  isAllowedOrigin,
   loginUser,
   staff,
   profile,
@@ -110,14 +113,19 @@ export function createApp(cfg: Config) {
         },
       },
     }),
-    cors({ origin: cfg.origin, credentials: true }),
+    cors({
+      origin: (origin, cb) => cb(null, isAllowedOrigin(origin, cfg)),
+      credentials: true,
+    }),
     express.json({ limit: "150kb" }),
   );
   app.use((req, res, next) => {
+    const startMs = Date.now();
+    res.on("finish", () => recordRequestMetric(Date.now() - startMs, res.statusCode));
     res.setHeader("Cache-Control", "no-store");
     if (req.method !== "GET") {
       ensure(
-        !req.headers.origin || req.headers.origin === cfg.origin,
+        isAllowedOrigin(req.headers.origin, cfg),
         "ORIGIN_DENIED",
         403,
       );
@@ -128,6 +136,7 @@ export function createApp(cfg: Config) {
   const api = express.Router();
   app.use("/api", api);
   operations(api, cfg, io);
+  mountReadinessRoutes(api, cfg, io);
   const sensitive = rateLimit({ windowMs: 60000, limit: 30 });
   api.get("/health", (_req, res) =>
     res.json({

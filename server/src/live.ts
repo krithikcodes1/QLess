@@ -2,7 +2,7 @@ import { Server } from "socket.io";
 import type { Server as HttpServer } from "node:http";
 import type { Order } from "@qless/shared";
 import { db } from "./db.ts";
-import { authenticate, type Config } from "./auth.ts";
+import { authenticate, isAllowedOrigin, tenantFilter, tenantOf, type Config } from "./auth.ts";
 import { estimates } from "./scheduling.ts";
 
 export async function queueTimes(shopId: string) {
@@ -15,24 +15,42 @@ export async function queueTimes(shopId: string) {
 }
 export function realtime(server: HttpServer, cfg: Config) {
   const io = new Server(server, {
-    cors: { origin: cfg.origin, credentials: true },
+    cors: {
+      origin: (origin, cb) => cb(null, isAllowedOrigin(origin, cfg)),
+      credentials: true,
+    },
     allowRequest: (req, done) =>
-      done(null, !req.headers.origin || req.headers.origin === cfg.origin),
+      done(null, isAllowedOrigin(req.headers.origin, cfg)),
   });
   io.on("connection", async (socket) => {
     try {
       const u = await authenticate(socket.request.headers.cookie, cfg);
       if (u) {
+        const tId = tenantOf(u);
         socket.join("user:" + u._id);
-        const shops = await db()
-          .shops.find(
-            u.role === "admin"
-              ? {}
-              : { $or: [{ ownerId: u._id }, { kitchen: u._id }] },
-          )
-          .toArray();
-        for (const s of shops) socket.join("staff:" + s._id);
+        socket.join("tenant:" + tId);
+        if (u.role !== "superadmin") {
+          const shops = await db()
+            .shops.find({
+              $and: [
+                tenantFilter(tId),
+                u.role === "admin"
+                  ? {}
+                  : { $or: [{ ownerId: u._id }, { kitchen: u._id }] },
+              ],
+            })
+            .toArray();
+          for (const s of shops) socket.join("staff:" + s._id);
+        }
       }
+      socket.on("tenant:join", (requestedTenantId: string, ack?: (res: { ok: boolean }) => void) => {
+        if (!u || tenantOf(u) !== requestedTenantId) {
+          ack?.({ ok: false });
+          return;
+        }
+        socket.join("tenant:" + requestedTenantId);
+        ack?.({ ok: true });
+      });
       socket.emit("subscribed");
     } catch {
       socket.disconnect();

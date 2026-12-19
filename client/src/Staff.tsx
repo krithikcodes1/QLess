@@ -1,6 +1,7 @@
 import { Reports, Dish, Directory, Team, EntryCode } from "./Reports";
 import { Learning, type Sample } from "./Capacity";
 import { Editor } from "./Adjust";
+import { AdminGovernancePanel } from "./ReadinessPages";
 import { Adjust, Close } from "./Adjust";
 import { useState, lazy, Suspense } from "react";
 import { Link, useParams, Navigate } from "react-router-dom";
@@ -636,6 +637,7 @@ export function Admin() {
           </button>
         </form>
       </details>
+      <AdminGovernancePanel />
     </>
   );
 }

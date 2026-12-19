@@ -50,7 +50,8 @@ const lines = (cart: Line[]) =>
 export function Discover({ home = false }) {
   const [params, change] = useSearchParams(),
     q = params.get("q") ?? "",
-    [sort, by] = useState("Featured");
+    [sort, by] = useState("Featured"),
+    [chip, setChip] = useState<"all" | "fast" | "budget" | "capacity">("all");
   const { shops, user } = useApp();
   const menus = useQueries({
     queries: shops.map((s) => ({
@@ -103,13 +104,26 @@ export function Discover({ home = false }) {
       };
     })
     .filter((x) => !q || x.matches.length)
+    .filter((x) => {
+      if (chip === "budget") return x.price <= 10000;
+      if (chip === "fast") return x.times.length > 0 && x.first < Infinity;
+      if (chip === "capacity") return (x.load?.remaining ?? 0) > 0;
+      return true;
+    })
     .sort((a, b) =>
-      sort === "Earliest pickup"
+      chip === "fast" || sort === "Earliest pickup"
         ? a.first - b.first
-        : sort === "Lowest price"
+        : chip === "budget" || sort === "Lowest price"
           ? a.price - b.price
-          : 0,
+          : chip === "capacity"
+            ? (b.load?.remaining ?? 0) - (a.load?.remaining ?? 0)
+            : 0,
     );
+  const openCount = results.filter((x) => !x.s.paused).length;
+  const totalFreePts = results.reduce((sum, x) => sum + (x.load?.remaining ?? 0), 0);
+  const earliestOverall = [...results]
+    .filter((x) => x.first < Infinity)
+    .sort((a, b) => a.first - b.first)[0];
   const popular = popularity
     .flatMap((p) =>
       results.flatMap((x) =>
@@ -119,19 +133,160 @@ export function Discover({ home = false }) {
     .slice(0, 6);
   return (
     <>
-      <div className="row between">
-        <span className="label">
-          <MapPin size={16} /> {campus?.name ?? "Main campus"}
-        </span>
-        {wallet && (
-          <Link className="pill" to="/wallet">
-            Wallet · {money(wallet.balancePaise)}
-          </Link>
-        )}
+      <div
+        style={{
+          background: "#FF3D14",
+          border: "2px solid #111111",
+          borderRadius: 24,
+          padding: "clamp(20px, 3vw, 34px)",
+          boxShadow: "6px 6px 0 #111111",
+          marginBottom: 24,
+        }}
+      >
+        <div className="row between" style={{ flexWrap: "wrap", gap: 12 }}>
+          <span
+            className="label"
+            style={{
+              background: "#FFD426",
+              color: "#111111",
+              padding: "6px 14px",
+              borderRadius: 999,
+              border: "1.5px solid #111111",
+            }}
+          >
+            <MapPin size={14} /> {campus?.name ?? "Main campus"}
+          </span>
+          {wallet && (
+            <Link
+              className="pill"
+              to="/wallet"
+              style={{
+                background: "#111111",
+                color: "#FFD426",
+                border: "1.5px solid #111111",
+                fontFamily: "var(--mono)",
+              }}
+            >
+              Wallet · {money(wallet.balancePaise)}
+            </Link>
+          )}
+        </div>
+        <h2 style={{ color: "#111111", margin: "16px 0 18px" }}>
+          {home ? "Hello, " + user?.email.split("@")[0] + "." : "Campus "}
+          {!home && (
+            <span
+              style={{
+                background: "#FFD426",
+                padding: "0 12px",
+                borderRadius: 10,
+                border: "2px solid #111111",
+                display: "inline-block",
+              }}
+            >
+              Kitchens.
+            </span>
+          )}
+        </h2>
+        <div className="pulse-bar" aria-label="Live campus kitchen pulse" style={{ margin: 0 }}>
+          <div
+            className="pulse-card"
+            style={{
+              background: "#107442",
+              color: "#F8F4EC",
+              border: "2px solid #111111",
+              boxShadow: "4px 4px 0 #111111",
+            }}
+          >
+            <span
+              className="row"
+              style={{
+                gap: 8,
+                fontSize: 12,
+                fontWeight: 700,
+                textTransform: "uppercase",
+                color: "#FFD426",
+                fontFamily: "var(--mono)",
+              }}
+            >
+              <i className="live-dot" style={{ background: "#FFD426" }} /> Live Kitchens
+            </span>
+            <b>
+              {openCount} / {shops.length} Open
+            </b>
+          </div>
+          <div
+            className="pulse-card"
+            style={{
+              background: "#FFD426",
+              color: "#111111",
+              border: "2px solid #111111",
+              boxShadow: "4px 4px 0 #111111",
+            }}
+          >
+            <span
+              style={{
+                fontSize: 12,
+                fontWeight: 700,
+                textTransform: "uppercase",
+                color: "#111111",
+                fontFamily: "var(--mono)",
+              }}
+            >
+              Earliest Pickup
+            </span>
+            <b>
+              {earliestOverall ? (
+                <Link to={"/shops/" + earliestOverall.s._id}>
+                  {time(earliestOverall.first)} · {earliestOverall.s.name} →
+                </Link>
+              ) : (
+                "—"
+              )}
+            </b>
+          </div>
+          <div
+            className="pulse-card"
+            style={{
+              background: "#111111",
+              color: "#F8F4EC",
+              border: "2px solid #111111",
+              boxShadow: "4px 4px 0 #F8F4EC",
+            }}
+          >
+            <span
+              style={{
+                fontSize: 12,
+                fontWeight: 700,
+                textTransform: "uppercase",
+                color: "#FFD426",
+                fontFamily: "var(--mono)",
+              }}
+            >
+              Free Capacity Now
+            </span>
+            <b>{totalFreePts} pts</b>
+          </div>
+        </div>
       </div>
-      <h2>
-        {home ? "Hello, " + user?.email.split("@")[0] + "." : "Explore shops."}
-      </h2>
+      <div className="filter-chips" role="group" aria-label="Quick filters">
+        {(
+          [
+            ["all", "All Shops"],
+            ["fast", "⚡ Fastest Pickup"],
+            ["budget", "₹ Under ₹100"],
+            ["capacity", "🔥 Most Capacity"],
+          ] as const
+        ).map(([id, text]) => (
+          <button
+            key={id}
+            type="button"
+            className={"chip " + (chip === id ? "active" : "")}
+            onClick={() => setChip(id)}
+          >
+            {text}
+          </button>
+        ))}
+      </div>
       {order && <OrderRow o={order} />}
       <div className="row search">
         <label className="row grow">

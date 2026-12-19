@@ -16,8 +16,8 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { io } from "socket.io-client";
 import { ArrowRight, ShoppingBag, UserRound, ArrowLeft } from "lucide-react";
 import {
-  cache,
   api,
+  cache,
   ctx,
   useApp,
   useData,
@@ -27,7 +27,6 @@ import {
   type Store,
   type Line,
 } from "./common";
-import Landing from "./Landing";
 import {
   Discover,
   MenuPage,
@@ -37,16 +36,19 @@ import {
   WalletPage,
 } from "./Customer";
 import { Staff, Counter, Admin, Board } from "./Staff";
+import { SupportPage, LegalPage, SecurityPage, WelcomePage } from "./ReadinessPages";
 import "@fontsource-variable/inter/index.css";
 import "@fontsource-variable/manrope/index.css";
 import "./style.css";
 function SignIn() {
-  const { demo, cart, message } = useApp(),
+  const { demo, shops, cart, message } = useApp(),
     { run, busy } = useAction(),
     nav = useNavigate();
   const [register, toggle] = useState(false);
   const [recover, reset] = useState(false),
-    [inbox, setInbox] = useState("");
+    [inbox, setInbox] = useState(""),
+    [regRole, setRegRole] = useState<"student" | "kitchen" | "owner" | "counter" | "admin">("student"),
+    [codeVal, setCodeVal] = useState("");
   const enter = (method: string, body: unknown) =>
     run(async () => {
       await api("/auth/" + method, body);
@@ -74,9 +76,10 @@ function SignIn() {
     });
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    const raw = Object.fromEntries(new FormData(e.currentTarget));
     enter(
       recover ? "recover" : register ? "register" : "login",
-      Object.fromEntries(new FormData(e.currentTarget)),
+      register ? { ...raw, role: regRole } : raw,
     );
   };
   return (
@@ -88,14 +91,58 @@ function SignIn() {
             <ArrowLeft size={16} />
             Back
           </Link>
-          <h2>
+          <div className="row" style={{ gap: 8, marginTop: 18 }}>
+            <button
+              type="button"
+              className={"chip " + (!register && !recover ? "active" : "")}
+              onClick={() => {
+                toggle(false);
+                reset(false);
+                setInbox("");
+              }}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              className={"chip " + (register && !recover ? "active" : "")}
+              onClick={() => {
+                toggle(true);
+                reset(false);
+                setInbox("");
+              }}
+            >
+              Register Account
+            </button>
+          </div>
+          <h2 style={{ marginTop: 18 }}>
             {recover
               ? "Reset credentials"
               : register
                 ? "Join QLess."
                 : "Welcome back."}
           </h2>
-          <form key={String(recover) + register} onSubmit={submit}>
+          <form key={String(recover) + register + regRole} onSubmit={submit}>
+            {register && !recover && (
+              <div style={{ marginBottom: 16 }}>
+                <small style={{ marginBottom: 8, fontWeight: 700, color: "var(--ink)" }}>
+                  Account Role
+                </small>
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  {(["student", "kitchen", "owner", "counter", "admin"] as const).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setRegRole(r)}
+                      className={"chip " + (regRole === r ? "active" : "")}
+                      style={{ textTransform: "capitalize" }}
+                    >
+                      {r}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <label>
               Email
               <input
@@ -106,7 +153,7 @@ function SignIn() {
                 placeholder="you@example.com"
               />
             </label>
-            {register && (
+            {register && regRole === "student" && (
               <label>
                 Register number
                 <input
@@ -117,6 +164,30 @@ function SignIn() {
                   pattern={"[A-Za-z0-9\\-]{4,24}"}
                   placeholder="e.g. 2025506094"
                   title="4 to 24 letters, numbers, or hyphens"
+                />
+              </label>
+            )}
+            {register && regRole === "kitchen" && (
+              <label>
+                Assigned Kitchen / Shop
+                <select name="shopId" defaultValue={shops[0]?._id}>
+                  {shops.map((s) => (
+                    <option key={s._id} value={s._id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {register && regRole === "owner" && (
+              <label>
+                Shop Name
+                <input
+                  required
+                  name="shopName"
+                  minLength={2}
+                  maxLength={80}
+                  placeholder="e.g. Campus Brews"
                 />
               </label>
             )}
@@ -133,7 +204,7 @@ function SignIn() {
             {(register || recover) && (
               <>
                 <label>
-                  {recover ? "New ordering PIN" : "Ordering PIN"}
+                  {recover ? "New ordering PIN" : "4-digit PIN"}
                   <input
                     required
                     pattern="[0-9]{4}"
@@ -157,9 +228,10 @@ function SignIn() {
                         "/auth/challenge",
                         { email, purpose: register ? "register" : "recover" },
                       );
+                      if (r.previewCode) setCodeVal(r.previewCode);
                       setInbox(
                         r.previewCode
-                          ? "Demo inbox · " + r.previewCode
+                          ? "Verification code · " + r.previewCode
                           : "Check your email. The code expires in 10 minutes.",
                       );
                     });
@@ -173,6 +245,8 @@ function SignIn() {
                   <input
                     name="code"
                     required
+                    value={codeVal}
+                    onChange={(e) => setCodeVal(e.target.value)}
                     pattern="[0-9]{6}"
                     inputMode="numeric"
                     autoComplete="one-time-code"
@@ -184,7 +258,7 @@ function SignIn() {
               {recover
                 ? "Reset password and PIN"
                 : register
-                  ? "Create account"
+                  ? `Create ${regRole} account`
                   : "Sign in"}
               <ArrowRight />
             </button>
@@ -421,11 +495,12 @@ function App() {
           ...user.shops.map((s) => ["/staff/" + s._id, s.name]),
         ]
       : [
-          ["/home", "Home"],
+          ...(user ? [["/home", "Home"]] : []),
           ["/shops", "Explore shops"],
           ["/orders", "My orders"],
           ["/history", "History"],
           ["/wallet", "Wallet"],
+          ["/support", "Support"],
         ];
 
   const appNav = (
@@ -479,11 +554,28 @@ function App() {
           {msg} ×
         </button>
       )}
-      {!online && loc.pathname !== "/" && (
+      {!online && (
         <div className="offline">Reconnecting to the kitchen…</div>
       )}
       <Routes>
-        <Route path="/" element={<Landing />} />
+        <Route
+          path="/"
+          element={
+            user ? (
+              user.role === "admin" ? (
+                <Navigate to="/admin" replace />
+              ) : user.role === "counter" ? (
+                <Navigate to="/counter" replace />
+              ) : user.shops.length > 0 ? (
+                <Navigate to={"/staff/" + user.shops[0]._id} replace />
+              ) : (
+                <Navigate to="/home" replace />
+              )
+            ) : (
+              <WelcomePage />
+            )
+          }
+        />
         <Route path="/rush" element={<Rush />} />
         <Route path="/signin" element={<SignIn />} />
         <Route path="/board/:shopId" element={<Board />} />
@@ -512,12 +604,32 @@ function App() {
                     <Route path="/orders/:id" element={<Track />} />
                     <Route path="/guest/:id" element={<Track guest />} />
                     <Route path="/profile" element={<Profile />} />
+                    <Route path="/support" element={<SupportPage />} />
+                    <Route path="/legal" element={<LegalPage />} />
+                    <Route path="/security" element={<SecurityPage />} />
                     <Route path="/staff/:shopId" element={<Staff />} />
                     <Route path="/counter" element={<Counter />} />
                     <Route path="/admin" element={<Admin />} />
                     <Route path="*" element={<Navigate to="/" />} />
                   </Routes>
                 </main>
+                <footer
+                  className="wrap row"
+                  style={{
+                    justifyContent: "space-between",
+                    padding: "24px 0 36px",
+                    opacity: 0.72,
+                    fontSize: "0.85rem",
+                  }}
+                >
+                  <span>QLess Campus Food Operations</span>
+                  <div className="row" style={{ gap: 16 }}>
+                    <Link to="/support">Support</Link>
+                    <Link to="/security">Security</Link>
+                    <Link to="/legal">Privacy &amp; Terms</Link>
+                    <Link to="/rush">Rush Lab</Link>
+                  </div>
+                </footer>
               </>
             )
           }

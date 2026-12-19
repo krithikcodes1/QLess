@@ -1,13 +1,21 @@
-import { randomInt } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import bcrypt from "bcrypt";
 import type { Router, RequestHandler } from "express";
 import type { Server } from "socket.io";
-import { email, login, pin, register, z } from "@qless/shared";
+import { email, login, pin, registerNo, z } from "@qless/shared";
 import { cookie, createUser, profile, sign, type Config } from "./auth.ts";
 import { db, ensure } from "./db.ts";
 
 const codeField = z.string().regex(/^\d{6}$/);
-const registerForm = register.extend({ code: codeField });
+const accountRole = z.enum(["student", "kitchen", "owner", "counter", "admin"]);
+const registerForm = login.extend({
+  pin,
+  code: codeField,
+  registerNo: registerNo.optional(),
+  role: accountRole.optional(),
+  shopId: z.string().optional(),
+  shopName: z.string().trim().min(2).max(80).optional(),
+});
 const recoverForm = login.extend({ pin, code: codeField });
 export function identity(
   api: Router,
@@ -72,7 +80,13 @@ export function identity(
     res.json(preview ? { previewCode: code } : { sent: true });
   });
   api.post("/auth/register", sensitive, async (req, res) => {
-    const { code, ...data } = registerForm.parse(req.body);
+    const { code, role = "student", shopId, shopName, ...data } = registerForm.parse(req.body);
+    if (role === "student") {
+      ensure(data.registerNo, "REGISTER_NO_REQUIRED", 400);
+    }
+    if (role !== "student") {
+      ensure(cfg.demo || cfg.simulator, "ROLE_REGISTRATION_RESTRICTED", 403);
+    }
     const _id = "register:" + data.email;
     const filter = {
       _id,
@@ -87,14 +101,55 @@ export function identity(
       await db().challenges.updateOne(filter, { $inc: { remaining: -1 } });
       ensure(false, "INVALID_OR_EXPIRED_CODE", 403);
     }
-    const existing = await db().users.findOne({
-      $or: [{ email: data.email }, { registerNo: data.registerNo }],
-    });
+    const existing = await db().users.findOne(
+      data.registerNo
+        ? { $or: [{ email: data.email }, { registerNo: data.registerNo }] }
+        : { email: data.email },
+    );
     if (existing) {
-      ensure(existing.registerNo !== data.registerNo, "REGISTER_NO_EXISTS", 409);
+      ensure(!data.registerNo || existing.registerNo !== data.registerNo, "REGISTER_NO_EXISTS", 409);
       ensure(false, "EMAIL_EXISTS", 409);
     }
-    const u = await createUser(data);
+    const dbRole =
+      role === "admin" ? "admin" : role === "counter" ? "counter" : "student";
+    const u = await createUser(data, dbRole);
+
+    if (role === "kitchen") {
+      const targetShop = shopId
+        ? await db().shops.findOne({ _id: shopId })
+        : await db().shops.findOne({});
+      if (targetShop) {
+        await db().shops.updateOne(
+          { _id: targetShop._id },
+          { $addToSet: { kitchen: u._id } },
+        );
+      }
+    } else if (role === "owner") {
+      const count = await db().shops.countDocuments();
+      const codePrefix =
+        "S" + String(count + 1).padStart(2, "0");
+      await db().shops.insertOne({
+        _id: randomUUID(),
+        name: shopName || `${data.email.split("@")[0]}'s Kitchen`,
+        code: codePrefix,
+        ownerId: u._id,
+        kitchen: [u._id],
+        openMinute: 480,
+        closeMinute: 1260,
+        staffCount: 4,
+        ordersPerSlot: 12,
+        averageBasketWeight: 4,
+        minThroughput: 10,
+        maxThroughput: 120,
+        throughput: 48,
+        paused: false,
+        revision: 0,
+        reductions: {},
+        boosts: {},
+        learningSince: Date.now(),
+      });
+    }
+
     res
       .setHeader("Set-Cookie", cookie(cfg, u))
       .status(201)

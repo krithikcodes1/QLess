@@ -4,19 +4,33 @@ import type { Shop, MenuItem, Order, BasketLine } from "@qless/shared";
 export type Session = mongo.ClientSession;
 export type User = {
   _id: string;
+  tenantId?: string;
   email: string;
   registerNo?: string;
   version?: number;
   passwordHash: string;
   pinHash: string;
-  role: "student" | "admin" | "counter";
+  role: "student" | "admin" | "counter" | "superadmin";
   attempts: number;
   lockedUntil: number;
   balance: number;
   qr: string;
+  active?: boolean;
+  mfaEnabled?: boolean;
+  mfaSecret?: string;
 };
+export type ProviderPaymentState =
+  | "created"
+  | "pending"
+  | "captured"
+  | "failed"
+  | "cancelled"
+  | "refund-pending"
+  | "refunded"
+  | "disputed";
 export type Intent = {
   _id: string;
+  tenantId?: string;
   shopId?: string;
   customerId: string;
   amount: number;
@@ -27,7 +41,59 @@ export type Intent = {
   callbackDue?: boolean;
   refunded?: number;
   state: "FAILED" | "PENDING" | "PAID" | "REFUNDED" | "EXPIRED";
+  providerState?: ProviderPaymentState;
+  provider?: string;
+  providerOrderId?: string;
   orderId?: string;
+};
+export type Tenant = {
+  _id: string;
+  name: string;
+  slug: string;
+  status: "active" | "suspended";
+  timezone: string;
+  allowedDomains: string[];
+  walletEnabled: boolean;
+  createdAt: number;
+};
+export type UserSession = {
+  _id: string;
+  userId: string;
+  tenantId: string;
+  device: string;
+  ip: string;
+  createdAt: number;
+  lastSeen: number;
+  revoked?: boolean;
+};
+export type PaymentEvent = {
+  _id: string;
+  eventId: string;
+  provider: string;
+  intentId: string;
+  tenantId: string;
+  amount: number;
+  state: ProviderPaymentState;
+  matched: boolean;
+  resolved?: boolean;
+  resolutionNote?: string;
+  raw?: unknown;
+  at: number;
+};
+export type SupportTicket = {
+  _id: string;
+  tenantId: string;
+  userId: string;
+  userEmail: string;
+  orderId?: string;
+  token?: string;
+  category: "refund" | "order" | "account" | "other";
+  subject: string;
+  description: string;
+  status: "open" | "in_review" | "resolved";
+  resolution?: string;
+  createdAt: number;
+  updatedAt: number;
 };
 export function db() {
   const c = <T extends mongo.Document>(name: string) =>
@@ -69,12 +135,18 @@ export function db() {
     counters: c<{ _id: string; seq: number }>("counters"),
     audit: c<{
       _id: string;
+      tenantId?: string;
       shopId: string;
       actor: string;
       action: string;
       at: number;
       detail: unknown;
     }>("audit"),
+    tenants: c<Tenant>("tenants"),
+    sessions: c<UserSession>("sessions"),
+    paymentEvents: c<PaymentEvent>("paymentEvents"),
+    jobLocks: c<{ _id: string; owner: string; lockedUntil: number }>("jobLocks"),
+    tickets: c<SupportTicket>("tickets"),
   };
 }
 export async function connect(uri: string) {
@@ -101,6 +173,11 @@ export async function connect(uri: string) {
     d.audit.createIndex({ shopId: 1, at: -1 }),
     d.receipts.createIndex({ hash: 1 }),
     d.counters.createIndex({ seq: 1 }),
+    d.tenants.createIndex({ slug: 1 }, { unique: true }),
+    d.sessions.createIndex({ userId: 1, revoked: 1 }),
+    d.paymentEvents.createIndex({ eventId: 1 }, { unique: true }),
+    d.paymentEvents.createIndex({ matched: 1, resolved: 1 }),
+    d.tickets.createIndex({ tenantId: 1, userId: 1, createdAt: -1 }),
   ]);
 }
 export const transaction = <T>(fn: (session: Session) => Promise<T>) =>
