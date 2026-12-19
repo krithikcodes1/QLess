@@ -48,13 +48,19 @@ export function tenantFilter(tenantId: string) {
     : { tenantId };
 }
 export async function createUser(
-  input: z.infer<typeof login> & { pin: string; registerNo?: string; tenantId?: string },
+  input: z.infer<typeof login> & {
+    pin: string;
+    registerNo?: string;
+    phone?: string;
+    tenantId?: string;
+  },
   role: User["role"] = "student",
 ) {
   const user: User = {
     _id: randomUUID(),
     tenantId: input.tenantId || "main",
     email: input.email,
+    ...(input.phone ? { phone: input.phone } : {}),
     ...(input.registerNo ? { registerNo: input.registerNo } : {}),
     passwordHash: await bcrypt.hash(input.password, 10),
     pinHash: await bcrypt.hash(input.pin, 10),
@@ -132,6 +138,7 @@ export function profile(u: User) {
     id: u._id,
     tenantId: tenantOf(u),
     email: u.email,
+    ...(u.phone ? { phone: u.phone } : {}),
     role: u.role,
     mfaEnabled: !!u.mfaEnabled,
     ...(u.registerNo ? { registerNo: u.registerNo } : {}),
@@ -166,10 +173,14 @@ export function verifyMfaOtp(secret: string, code: string): boolean {
   return [step - 1, step, step + 1].some((w) => matches(generateMfaOtp(secret, w), code));
 }
 export async function loginUser(req: Request, res: Response, cfg: Config) {
-  const input = login.parse(req.body);
-  const user = await db().users.findOne({ email: input.email });
+  const rawIdentifier = String(req.body?.email || req.body?.identifier || "").trim();
+  const isPhone = /^\+\d{7,15}$/.test(rawIdentifier);
+  const password = z.string().min(8).max(72).parse(req.body?.password);
+  const user = isPhone
+    ? await db().users.findOne({ phone: rawIdentifier })
+    : await db().users.findOne({ email: rawIdentifier.toLowerCase() });
   ensure(
-    user && user.active !== false && (await bcrypt.compare(input.password, user.passwordHash)),
+    user && user.active !== false && (await bcrypt.compare(password, user.passwordHash)),
     "BAD_CREDENTIALS",
     401,
   );

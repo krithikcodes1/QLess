@@ -35,6 +35,7 @@ if (!externalUri) {
     instanceOpts: [
       {
         dbPath: dbDir,
+        port: 27018,
       },
     ],
   });
@@ -54,6 +55,9 @@ try {
   }
   await mongoose.disconnect();
 
+  const isDemo = process.env.DEMO_MODE === "true";
+  const isSimulator = process.env.SIMULATED_GATEWAY !== "false" || isDemo;
+
   await start(
     uri,
     {
@@ -61,8 +65,8 @@ try {
       domain: process.env.COLLEGE_DOMAIN || "campus.test",
       origin: process.env.CLIENT_ORIGIN ?? "http://localhost:5173",
       secure: false,
-      simulator: true,
-      demo: true,
+      simulator: isSimulator,
+      demo: isDemo,
     },
     async () => {
       if (rs) await rs.stop();
