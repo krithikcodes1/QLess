@@ -20,6 +20,8 @@ jobs:
         run: |
           google-chrome --version
           node -e "require('nodemailer')"
+      - name: Prepare MongoDB before parallel test workers start
+        run: node --input-type=module -e "import { MongoBinary } from 'mongodb-memory-server-core'; await MongoBinary.getPath()"
       - name: Run QLess gate
         shell: bash
         run: |
