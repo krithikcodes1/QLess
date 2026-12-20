@@ -1,15 +1,15 @@
 # QLess Phase 1 release checklist
 
-**20 December 2026 · Implementation complete locally · Release approval pending**
+**20 December 2026 · GitHub verification passed · Release approval pending**
 
-The build, API and storage checks below ran on temporary databases with synthetic accounts. No project database was migrated, no provider was contacted during the release tests and no deployment was made.
+The API and storage checks used temporary databases with synthetic accounts. No project database was migrated, no provider was contacted during the release tests and no deployment was made.
 
 ## Evidence
 
 | Proposal item | Result | Evidence |
 | --- | --- | --- |
 | 1.1 Clean install and build | Passed | An isolated directory with the locked manifests and current sources ran `npm ci` with Node 26.12.1 and npm 11.20.0. Nodemailer and bcrypt loaded. Server and client types, Vite and offline HTML generation passed. |
-| 1.1 Automated browser gate | Blocked locally | The clean install passed 76 tests in nine suites. A later local run including the catalog import passed 77 tests in ten suites and the production build. Desktop Chrome exited at launch. A separate Chromium headless shell attempt failed at macOS process registration. The automated user journeys, viewport assertions and offline browser checks still need a successful run. |
+| 1.1 Automated browser gate | Passed on GitHub | [Workflow run for 1e4b256](https://github.com/krithikcodes1/QLess/actions/runs/50644247305) passed the locked install, all 77 tests across ten suites, build, Chrome role journeys, six welcome-page widths and five offline widths. Local Chrome could not launch on macOS, so the browser results come from GitHub’s Linux runner. |
 | 1.2 Contact ownership | Passed with a test relay | Registration and recovery accept delivered, purpose-bound codes. Recovery revokes both prior sessions in the [release tests](../server/test/release.test.ts). The local Resend inbox was verified separately by the user. |
 | 1.3 Privilege and sessions | Passed | [Access](../server/test/access.test.ts), [API](../server/test/api.test.ts) and release tests cover invitations, tenant boundaries, MFA, replay, removal and logout. [Migration](../server/src/migrate-mfa.ts) preserved the authenticator on a synthetic account and a second pass changed zero accounts. |
 | 1.4 Environment separation | Passed in isolated processes | Separate staging and live launches served the sign-in page, shop list and health endpoint with demo login unavailable and simulation disabled. Staging rejected accounts outside the configured domain and refused reclassification as live. |

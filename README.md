@@ -4,6 +4,8 @@
 
 QLess lets students and campus visitors browse open shops, compare prices and live kitchen load, reserve a 10-minute pickup deadline, pay ahead, and track preparation in real time from a browser—without installing an app. Each shop manages its own menu, staff, capacity controls, and pickup queue while QLess prevents slot overload and adapts throughput estimates from actual busy periods.
 
+Read the [six-page Phase 1 report](docs/QLess_Phase_1_Report.pdf) for a sample order, shop availability, staff permissions, privacy controls and launch requirements. The [implementation notes](docs/phase-1.md) link each change to the code and its checks.
+
 > **Demo note:** The local demo persists data in `.qless-db`, displays verification codes and simulates payments. Use fictitious data only. The Render blueprint is a demo. See the [Phase 1 release checklist](docs/phase-1-release.md) for deployment checks and test status.
 
 ---

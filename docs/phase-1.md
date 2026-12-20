@@ -1,6 +1,6 @@
 # Phase 1 · Accounts and deployment isolation
 
-**20 December 2026 · Implemented locally · Release approval pending**
+**20 December 2026 · Implemented and tested · Release approval pending**
 
 See the [Phase 1 release checklist](phase-1-release.md) for the latest tests, MFA migration and remaining release decisions. [Data controls and recovery](data-controls.md) covers retention and restoration. [Real inbox verification](email-verification.md) covers Resend and Gmail.
 
@@ -57,7 +57,7 @@ Back up existing data before rollout. For an unmarked database, verify its origi
 
 ## Verification record
 
-The [release checklist](phase-1-release.md) supersedes earlier test counts. The clean install passed. The latest run passed 77 tests across ten suites, including the sample catalog import. Frontend and server checks, separate hosted-mode startups and a temporary database restore also passed. Chrome automation is still blocked locally. See [staff access](staff-access.md) and [the migration procedure](phase-1-release.md#existing-hosted-accounts) before enabling hosted access.
+The [release checklist](phase-1-release.md) supersedes earlier test counts. The clean install passed. The latest run passed 77 tests across ten suites, including the sample catalog import. Frontend and server checks, separate hosted-mode startups and a temporary database restore also passed. GitHub Actions passed the browser journeys, responsive checks and offline demo on Linux. Local macOS Chrome remained blocked. See [staff access](staff-access.md) and [the migration procedure](phase-1-release.md#existing-hosted-accounts) before enabling hosted access.
 
 ## Context7 references
 

@@ -1,6 +1,6 @@
 # Phase 1.3 · Staff invitations and administrator MFA
 
-**20 December 2026** · Implemented locally. A complete database and browser run is still pending.
+**20 December 2026** · Database tests and the GitHub browser workflow passed. Use the steps below to check individual invitations and device setup manually.
 
 ## Try the changes
 
@@ -49,7 +49,7 @@ Campus roles and shop memberships are separate. A counter operates campus deposi
 
 - Deploy the client and API together. Old clients expect shop creation and role grants to happen immediately. Existing memberships are retained. Review them before rollout.
 - Hosted setup and enrolled keys are encrypted with a separate MFA_ENCRYPTION_KEY. Follow the [migration, lost-device and legacy recovery procedures](phase-1-release.md#existing-hosted-accounts) before rollout. Legacy factors remain blocked pending review.
-- [Access tests](../server/test/access.test.ts), [API tests](../server/test/api.test.ts) and [release tests](../server/test/release.test.ts) passed on the clean local run. The [release checklist](phase-1-release.md) records remaining browser and operator checks.
+- [Access tests](../server/test/access.test.ts), [API tests](../server/test/api.test.ts) and [release tests](../server/test/release.test.ts) passed on the clean local run. The [release checklist](phase-1-release.md) records the browser results and remaining operator checks.
 
 ## Reference documentation
 
