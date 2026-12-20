@@ -18,7 +18,7 @@ export interface PaymentProviderAdapter {
   createProviderOrder(intentId: string, amountPaise: number): Promise<{ providerOrderId: string }>;
 }
 
-export function createPaymentAdapter(cfg: Config): PaymentProviderAdapter {
+export function createPaymentAdapter(cfg: Config): PaymentProviderAdapter | null {
   const razorpaySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
 
   if (razorpaySecret && !cfg.simulator) {
@@ -36,6 +36,7 @@ export function createPaymentAdapter(cfg: Config): PaymentProviderAdapter {
     };
   }
 
+  if (!cfg.simulator) return null;
   return {
     name: "simulator",
     verifySignature(_rawBody: string, signature: string, parsed: ProviderWebhookInput) {
@@ -59,6 +60,7 @@ export async function processProviderWebhook(
   rawBody: string,
 ) {
   const adapter = createPaymentAdapter(cfg);
+  if (!adapter) return { ok: false as const, status: 503, error: "GATEWAY_DISABLED" };
   if (!adapter.verifySignature(rawBody, signature, input)) {
     return { ok: false as const, status: 403, error: "INVALID_SIGNATURE" };
   }

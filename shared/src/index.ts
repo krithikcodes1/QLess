@@ -60,6 +60,7 @@ export const checkout = booking.extend({ pin });
 export type MenuItem = z.infer<typeof item> & { _id: string; shopId: string };
 export type Shop = Omit<z.infer<typeof shop>, "ownerEmail"> & {
   _id: string;
+  tenantId?: string;
   ownerId: string;
   kitchen: string[];
   paused: boolean;

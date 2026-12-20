@@ -5,7 +5,12 @@ import { Editor } from "./Adjust";
 import { Link } from "react-router-dom";
 import { QRCodeSVG } from "qrcode.react";
 
-type Account = { _id: string; email: string; registerNo?: string; role: string };
+type Account = {
+  _id: string;
+  email: string;
+  registerNo?: string;
+  role: string;
+};
 type Summary = {
   id: string;
   name: string;
@@ -233,8 +238,9 @@ export function Team({ base }: { base: string }) {
     <details>
       <summary>Kitchen team · {members?.length}</summary>
       <Editor
-        button="Add kitchen staff"
-        title="Assign an existing account"
+        button="Invite kitchen staff"
+        title="Invite a registered user"
+        submit="Send invitation"
         save={async (f) => {
           await api(base + "/staff", { email: f.get("email") });
         }}
@@ -244,6 +250,10 @@ export function Team({ base }: { base: string }) {
           <input type="email" name="email" required />
         </label>
       </Editor>
+      <p>
+        Invitations appear in Profile and expire after 48 hours. You can cancel
+        them there.
+      </p>
       {members?.map((m) => (
         <div key={m._id} className="row between">
           {m.email}
@@ -289,7 +299,10 @@ export function Directory() {
               Enter an unused uppercase shop code to approve, or type reject
               <input pattern="[A-Z]{2,6}|reject" name="code" required />
             </label>
-            <p>New shops start paused while the owner completes setup.</p>
+            <p>
+              Approval sends an invitation to the applicant’s profile. The shop
+              starts paused after acceptance.
+            </p>
           </Editor>
         </article>
       ))}
@@ -335,6 +348,10 @@ export function Directory() {
       )}
       <details>
         <summary>User permissions · {users.length} accounts</summary>
+        <p>
+          Recipients accept in Profile within 48 hours. Admins must enable MFA.
+          Removing a role signs the account out immediately.
+        </p>
         {users.map((u) => (
           <div className="row between foodline" key={u._id}>
             <span>
@@ -344,7 +361,12 @@ export function Directory() {
             {u._id !== user?.id && (
               <Editor
                 title={u.email}
-                button="Change role"
+                button={
+                  u.role === "student" ? "Invite to role" : "Remove campus role"
+                }
+                submit={
+                  u.role === "student" ? "Send invitation" : "Remove access"
+                }
                 save={async (f) => {
                   await api(
                     "/admin/people/" + u._id,
@@ -355,8 +377,11 @@ export function Directory() {
               >
                 <label>
                   Campus role
-                  <select defaultValue={u.role} name="role">
-                    {["student", "admin", "counter"].map((r) => (
+                  <select name="role">
+                    {(u.role === "student"
+                      ? ["counter", "admin"]
+                      : ["student"]
+                    ).map((r) => (
                       <option key={r}>{r}</option>
                     ))}
                   </select>

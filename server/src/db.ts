@@ -19,7 +19,23 @@ export type User = {
   active?: boolean;
   mfaEnabled?: boolean;
   mfaSecret?: string;
+  mfaMethod?: "totp";
+  mfaLastStep?: number;
+  pendingMfa?: { secret: string; expires: number };
 };
+export type Grant =
+  | { role: "admin" | "counter" }
+  | { role: "kitchen"; shopId: string; shopName: string }
+  | { role: "owner"; draft: Shop; shopName: string };
+export type Invitation = {
+  _id: string;
+  tenantId: string;
+  senderId: string;
+  recipientId: string;
+  recipientEmail: string;
+  scope: string;
+  expires: Date;
+} & Grant;
 export type ProviderPaymentState =
   | "created"
   | "pending"
@@ -85,7 +101,7 @@ export type SupportTicket = {
   _id: string;
   tenantId: string;
   userId: string;
-  userEmail: string;
+  userEmail?: string; // Legacy tickets only
   orderId?: string;
   token?: string;
   category: "refund" | "order" | "account" | "other";
@@ -96,19 +112,34 @@ export type SupportTicket = {
   createdAt: number;
   updatedAt: number;
 };
+export type DeletionRequest = {
+  _id: string;
+  tenantId: string;
+  userId: string;
+  status: "pending" | "reviewing" | "withdrawn" | "closed";
+  createdAt: number;
+  updatedAt: number;
+  outcome?: string;
+};
 export function db() {
   const c = <T extends mongo.Document>(name: string) =>
     mongoose.connection.db!.collection<T>(name);
   return {
+    deployment: c<{ _id: string; environment: string }>("deployment"),
     campus: c<{
       _id: string;
       name: string;
       dailyLimit: number;
       balanceLimit: number;
     }>("campus"),
-    requests: c<{ _id: string; ownerId: string; name: string; at: number }>(
-      "requests",
-    ),
+    invitations: c<Invitation>("invitations"),
+    requests: c<{
+      tenantId?: string;
+      _id: string;
+      ownerId: string;
+      name: string;
+      at: number;
+    }>("requests"),
     challenges: c<{
       _id: string;
       sent: number;
@@ -146,17 +177,26 @@ export function db() {
     tenants: c<Tenant>("tenants"),
     sessions: c<UserSession>("sessions"),
     paymentEvents: c<PaymentEvent>("paymentEvents"),
-    jobLocks: c<{ _id: string; owner: string; lockedUntil: number }>("jobLocks"),
+    jobLocks: c<{ _id: string; owner: string; lockedUntil: number }>(
+      "jobLocks",
+    ),
+    deletions: c<DeletionRequest>("deletions"),
     tickets: c<SupportTicket>("tickets"),
   };
 }
-export async function connect(uri: string) {
+export async function connect(uri: string, beforeIndexes?: () => Promise<void>) {
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
   const d = db();
   const hello = await mongoose.connection.db!.admin().command({ hello: 1 });
   if (!hello.setName && hello.msg !== "isdbgrid")
     throw Error("QLess requires a MongoDB replica set");
+  await beforeIndexes?.();
   await Promise.all([
+    d.invitations.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
+    d.invitations.createIndex(
+      { tenantId: 1, recipientId: 1, scope: 1 },
+      { unique: true },
+    ),
     d.challenges.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
     d.users.createIndex({ email: 1 }, { unique: true }),
     d.users.createIndex({ phone: 1 }, { unique: true, sparse: true }),
@@ -176,6 +216,12 @@ export async function connect(uri: string) {
     d.receipts.createIndex({ hash: 1 }),
     d.counters.createIndex({ seq: 1 }),
     d.tenants.createIndex({ slug: 1 }, { unique: true }),
+    d.sessions.createIndex({ createdAt: 1 }),
+    d.users.createIndex({ "pendingMfa.expires": 1 }, { sparse: true }),
+    d.deletions.createIndex(
+      { tenantId: 1, userId: 1 },
+      { unique: true, partialFilterExpression: { status: { $in: ["pending", "reviewing"] } } },
+    ),
     d.sessions.createIndex({ userId: 1, revoked: 1 }),
     d.paymentEvents.createIndex({ eventId: 1 }, { unique: true }),
     d.paymentEvents.createIndex({ matched: 1, resolved: 1 }),

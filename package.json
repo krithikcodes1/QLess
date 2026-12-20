@@ -8,16 +8,20 @@
   ],
   "scripts": {
     "dev": "tsx watch server/src/main.ts",
-    "start": "tsx server/src/main.ts",
-    "demo": "tsx server/src/demo.ts",
+    "start": "node --import tsx server/src/main.ts",
+    "migrate:mfa": "node --import tsx server/src/migrate-mfa.ts",
+    "demo": "node --import tsx server/src/demo.ts",
     "seed": "tsx server/src/seed.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --reporter=verbose",
     "check": "npm run typecheck && npm test",
     "web": "npm run dev -w client",
     "build": "npm run build -w client",
+    "import:shops": "node --import tsx server/src/import-shops.ts",
+    "preview-verified": "npm run build && node --import tsx server/src/verified.ts",
     "preview-demo": "concurrently -k \"npm run demo\" \"npm run web\"",
-    "gate": "npm run check && npm run build && tsx server/test/browser.ts && node client/tests/offline.mjs"
+    "test:restore": "vitest run server/test/restore.test.ts --reporter=verbose",
+    "gate": "npm run check && npm run build && node --import tsx server/test/browser.ts && node client/tests/offline.mjs"
   },
   "devDependencies": {
     "@types/bcrypt": "^6.0.0",

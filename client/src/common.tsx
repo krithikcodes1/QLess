@@ -40,6 +40,7 @@ export type Person = {
   email: string;
   registerNo?: string;
   role: string;
+  mfaEnabled: boolean;
   shops: (Store & { role: string })[];
 };
 export type Line = MenuItem & { quantity: number };
@@ -47,6 +48,8 @@ export const ctx = createContext<{
   user?: Person;
   simulator: boolean;
   demo: boolean;
+  localEmail: boolean;
+  staging: boolean;
   domain: string;
   cart: Line[];
   setCart: (c: Line[]) => void;
@@ -57,6 +60,21 @@ export const ctx = createContext<{
 }>(null!);
 export const useApp = () => useContext(ctx);
 const messages: Record<string, string> = {
+  RESEND_TEST_RECIPIENT_ONLY: "Use the email linked to your Resend account for this local test.",
+  COLLEGE_EMAIL_REQUIRED: "Use your college email address to register.",
+  INVALID_OR_EXPIRED_CODE: "Check the six digits or request a new code.",
+  WAIT_30_SECONDS: "Wait 30 seconds before requesting another code.",
+  CAMPUS_EMAIL_UNAVAILABLE: "We couldn't send your email. Please try again later.",
+  SMS_DELIVERY_UNAVAILABLE: "We couldn't send your text. Please try again later.",
+  MFA_CODE_USED: "Wait for a new authenticator code, then try again.",
+  INVALID_MFA_CODE: "Check your authenticator code and device time.",
+  MFA_SETUP_EXPIRED: "Setup expired. Restart enrollment to get a new QR code.",
+  MFA_REENROLLMENT_REQUIRED: "Contact your campus administrator to migrate your authenticator.",
+  REQUEST_UNAVAILABLE: "This request has changed. Refresh to see its status.",
+  INVITATION_PENDING: "An invitation is already pending. Manage it in Profile.",
+  INVITATION_UNAVAILABLE: "This invitation expired or was withdrawn.",
+  ENABLE_MFA_FIRST: "Set up your authenticator in Security before accepting.",
+  USER_NOT_FOUND: "No eligible account found on this campus.",
   BAD_PIN: "Incorrect PIN. Check and try again.",
   PIN_LOCKED: "Too many attempts. Try again in five minutes.",
   SLOT_UNAVAILABLE: "That time just filled up. Choose a new pickup time.",

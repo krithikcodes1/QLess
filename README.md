@@ -4,7 +4,7 @@
 
 QLess lets students and campus visitors browse open shops, compare prices and live kitchen load, reserve a 10-minute pickup deadline, pay ahead, and track preparation in real time from a browser—without installing an app. Each shop manages its own menu, staff, capacity controls, and pickup queue while QLess prevents slot overload and adapts throughput estimates from actual busy periods.
 
-> **Demo note:** Local demo mode uses a disposable in-memory MongoDB replica set, simulated payments/email codes, and fictitious rupee balances. Production mode disables the payment simulator.
+> **Demo note:** The local demo persists data in `.qless-db`, displays verification codes and simulates payments. Use fictitious data only. The Render blueprint is a demo. See the [Phase 1 release checklist](docs/phase-1-release.md) for deployment checks and test status.
 
 ---
 
@@ -88,7 +88,7 @@ flowchart LR
 | **Kitchen Staff** | `/staff/:shopId` | View shop queue grouped by deadline/acceptance time, advance `ACCEPTED -> PREPARING -> READY`, mark partial item units prepared or refund unprepared units, cancel with reason, toggle item stock, process walk-ins (with private student PIN dialog), scan or paste pickup QR, reissue lost student QRs, apply `Kitchen Behind` / `Pause` / `Boost`. |
 | **Shop Owner** | `/staff/:shopId` (all tabs + `Reports`) | All kitchen actions plus menu CRUD & dish archiving, kitchen team invitations/removals, hours/throughput/basket configuration, emergency shop closure, learning trend review, and guest refund retry/fail simulation. |
 | **Counter Staff** | `/counter` | Scan or paste student identity QR, record cash deposits with handling/wait timings, reconcile physical cash drawer against recorded daily cash credits. |
-| **Campus Admin** | `/admin` | Approve/reject shop applications, onboard shops, manage campus-wide wallet/daily deposit limits, promote/demote roles, suspend/reinstate shops, inspect consolidated shop metrics, wallet variance, cash counts, and audit trails. |
+| **Campus Admin** | `/admin` | Approve/reject shop applications, onboard shops, manage campus-wide wallet/daily deposit limits, invite staff and revoke roles, suspend/reinstate shops, inspect consolidated shop metrics, wallet variance, cash counts, and audit trails. |
 | **Public Board** | `/board/:shopId` | Displays shop name and `READY` tokens only (no customer names or order details); tokens disappear immediately on collection, expiry, or closure. |
 
 ---
@@ -299,6 +299,10 @@ All HTTP routes are mounted under `/api` and require `Content-Type: application/
 
 ## Security & Reliability Controls
 
+See [data controls and recovery](docs/data-controls.md) for the retention inventory, account deletion reviews, operator steps and restore test. Users submit requests under Security. Campus administrators review them under Campus overview.
+
+See [staff invitations and administrator MFA](docs/staff-access.md) for the role matrix, API migration and manual checks. Registered staff accept an invitation in Profile before receiving permissions. Outside demo, administrators must confirm an authenticator code before starting a session.
+
 - **Authentication & PINs:** Passwords and 4-digit PINs are hashed with `bcrypt`. Three wrong PIN attempts lock ordering for 5 minutes (`429 PIN_LOCKED`). Recovery and logout increment `user.version`, invalidating prior JWT cookies and disconnecting active user sockets.
 - **Transport & CSRF:** HTTP-only `sameSite: "lax"` cookies (`secure: true` in production), `helmet()` CSP headers (configured for `'wasm-unsafe-eval'` and `zxing-wasm` for client-side QR camera scanning), `Origin` validation, and strict Zod `.strictObject()` input parsing.
 - **Concurrency & Idempotency:** All slot-mutating writes serialize per shop (`serialize(shopId)`) and acquire an optimistic write lock (`lockShop`) inside MongoDB replica-set transactions. Checkout, walk-ins, deposits, cash counts, adjustments, closures, and top-ups require an `Idempotency-Key` bound to the SHA-256 hash of the request payload via `once()`.
@@ -319,12 +323,15 @@ npm run preview-demo
 - API + Socket.IO server: `http://localhost:4000`
 - Use **Sign in** -> **Demo accounts** (`student`, `kitchen`, `owner`, `counter`, `admin`) in separate browser profiles for live multi-role testing. Default demo student starts with `₹450` and PIN `1234`.
 
+### Verify an email address locally
+
+For real registration and password reset, follow [the inbox testing guide](docs/email-verification.md). Set the provider and its credentials in the private project `.env` and run `npm run preview-verified`. Open [the verification app](http://127.0.0.1:4100/signin). The separate demo on port 5173 still uses simulated codes. To populate the running verified preview with the five [sample shops](docs/email-verification.md#optional-sample-shops) and their menus, run `npm run import:shops` in a second terminal.
+
 ### Persistent local development
 
-Copy [.env.example](.env.example) to `.env`, set a MongoDB replica-set URI and a 32+ character `JWT_SECRET`, then run:
+Copy [.env.example](.env.example) to `.env`. Use a dedicated, empty development replica-set database, a 32+ character `JWT_SECRET`, your test email domain and a mail provider. Use `npm run preview-demo` for sample accounts and simulated codes. For development with real verification, run the following in separate terminals.
 
 ```sh
-npm run seed   # run once on an empty database
 npm run dev    # backend on :4000
 npm run web    # frontend on :5173
 ```
@@ -346,16 +353,21 @@ SERVE_WEB=true CLIENT_ORIGIN=https://<your-tunnel-url> npm run demo
 
 The [Dockerfile](Dockerfile) builds `client/dist` and serves the static app, API, and Socket.IO together on port `4000` (`NODE_ENV=production`).
 
+The checked-in Render blueprint explicitly runs a demo. Use separate origins, secrets and databases for staging and live deployments. Before starting an existing database, read the [migration checks](docs/phase-1.md#database-migration).
+
 Required environment variables in production (`NODE_ENV=production`):
 
+- `QLESS_ENV=live` or `QLESS_ENV=staging`
+- `DEMO_MODE=false` and `ALLOW_ROLE_REGISTRATION=false`
 - `MONGODB_URI` — MongoDB Atlas (or replica set) connection string
 - `JWT_SECRET` — Random secret of at least 32 characters
+- `MFA_ENCRYPTION_KEY` — Separate random 32-byte key encoded as 64 hexadecimal characters per environment. Follow the [MFA migration procedure](docs/phase-1-release.md#existing-hosted-accounts) before starting an existing hosted database.
 - `CLIENT_ORIGIN` — Exact `https://` origin without a trailing slash
 - `COLLEGE_DOMAIN` — Allowed student email domain (e.g. `campus.edu`)
 - `SIMULATED_GATEWAY=false` — Production blocks `SIMULATED_GATEWAY=true`
-- `MAIL_RELAY_URL` & `MAIL_RELAY_TOKEN` — HTTPS endpoint accepting `POST` with `Authorization: Bearer <token>` and `{ email, purpose, code, expiresInSeconds }`
+- Set `RESEND_API_KEY` and `RESEND_FROM`, or configure `MAIL_RELAY_URL` & `MAIL_RELAY_TOKEN` for an HTTPS endpoint accepting `POST` with `Authorization: Bearer <token>` and `{ email, purpose, code, expiresInSeconds }`
 
-> Provision an initial `admin` user directly in MongoDB after verifying their campus account; do not run `npm run seed` against a live database.
+> For the first administrator, verify a registered campus account and use a controlled operator-approved role assignment. Require authenticator enrollment at sign-in. Use invitations for subsequent grants. Never seed a live database.
 
 ---
 
@@ -363,9 +375,10 @@ Required environment variables in production (`NODE_ENV=production`):
 
 | Command | Scope |
 | :--- | :--- |
-| `npm run check` | TypeScript (`tsc --noEmit`) + 24 Vitest tests across scheduling math, 3-policy simulation invariants, 40-way checkout concurrency races, 120-order multi-shop bursts, Socket.IO latency, PIN lockout, email recovery, partial refunds, closures, and cash reconciliation. |
+| `npm run check` | TypeScript (`tsc --noEmit`) + Vitest tests across scheduling math, 3-policy simulation invariants, 40-way checkout concurrency races, 120-order multi-shop bursts, Socket.IO latency, PIN lockout, email recovery, partial refunds, closures, and cash reconciliation. |
+| `npm run test:restore` | Restores a stopped synthetic MongoDB replica into a fresh directory and checks records, indexes, wallet balance and a new transaction. |
 | `npm run build` | Type-checks client, builds `client/dist`, and generates standalone `QLess-Demo.html`. |
-| `npx tsx server/test/browser.ts` | End-to-end Playwright flows across all roles (`flows.mjs`) and 6-viewport responsive checks (`visual.mjs`, `320px`–`1440px`). |
+| `node --import tsx server/test/browser.ts` | End-to-end Playwright flows across all roles (`flows.mjs`) and 6-viewport responsive checks (`visual.mjs`, `320px`–`1440px`). |
 | `node client/tests/offline.mjs` | Verifies `QLess-Demo.html` runs completely offline with zero HTTP requests across 5 viewport widths. |
 | `npm run gate` | Runs `check`, `build`, `browser.ts`, and `offline.mjs` sequentially. |
 

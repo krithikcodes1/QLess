@@ -1,9 +1,11 @@
 import { processRefund } from "./refunds.ts";
+import { invite, invitations } from "./invitations.ts";
 import { identity } from "./identity.ts";
 import { fileURLToPath } from "node:url";
 import { operations } from "./operations.ts";
 import { mountReadinessRoutes } from "./readiness.ts";
-import { recordRequestMetric } from "./infra.ts";
+import { privacyRoutes } from "./privacy.ts";
+import { logEvent, recordRequestMetric } from "./infra.ts";
 import { exceptions } from "./exceptions.ts";
 import { paymentSignature, callback } from "./payments.ts";
 import express, { type ErrorRequestHandler, type Request } from "express";
@@ -37,6 +39,8 @@ import {
 } from "./db.ts";
 import {
   authenticate,
+  tenantOf,
+  tenantFilter,
   current,
   isAllowedOrigin,
   loginUser,
@@ -121,14 +125,12 @@ export function createApp(cfg: Config) {
   );
   app.use((req, res, next) => {
     const startMs = Date.now();
-    res.on("finish", () => recordRequestMetric(Date.now() - startMs, res.statusCode));
+    res.on("finish", () =>
+      recordRequestMetric(Date.now() - startMs, res.statusCode),
+    );
     res.setHeader("Cache-Control", "no-store");
     if (req.method !== "GET") {
-      ensure(
-        isAllowedOrigin(req.headers.origin, cfg),
-        "ORIGIN_DENIED",
-        403,
-      );
+      ensure(isAllowedOrigin(req.headers.origin, cfg), "ORIGIN_DENIED", 403);
       ensure(req.is("application/json"), "JSON_REQUIRED", 415);
     }
     next();
@@ -136,12 +138,16 @@ export function createApp(cfg: Config) {
   const api = express.Router();
   app.use("/api", api);
   operations(api, cfg, io);
+  invitations(api, cfg, io);
   mountReadinessRoutes(api, cfg, io);
+  privacyRoutes(api, cfg);
   const sensitive = rateLimit({ windowMs: 60000, limit: 30 });
   api.get("/health", (_req, res) =>
     res.json({
       status: "ok",
       demo: !!cfg.demo,
+      localEmail: !!cfg.localEmail,
+      staging: !!cfg.staging,
       domain: cfg.domain,
       gateway: cfg.simulator ? "simulator" : "disabled",
     }),
@@ -162,7 +168,14 @@ export function createApp(cfg: Config) {
   api.post("/auth/login", sensitive, (req, res) => loginUser(req, res, cfg));
   api.post("/auth/logout", async (req, res) => {
     const u = await current(req, cfg);
-    await db().users.updateOne({ _id: u._id }, { $inc: { version: 1 } });
+    await transaction(async (session) => {
+      await db().users.updateOne(
+        { _id: u._id }, { $inc: { version: 1 } }, { session },
+      );
+      await db().sessions.updateMany(
+        { userId: u._id }, { $set: { revoked: true } }, { session },
+      );
+    });
     io.in("user:" + u._id).disconnectSockets();
     res.setHeader("Set-Cookie", cookie(cfg)).sendStatus(204);
   });
@@ -176,7 +189,12 @@ export function createApp(cfg: Config) {
       return;
     }
     const shops = await db()
-      .shops.find({ $or: [{ ownerId: u._id }, { kitchen: u._id }] })
+      .shops.find({
+        $and: [
+          tenantFilter(tenantOf(u)),
+          { $or: [{ ownerId: u._id }, { kitchen: u._id }] },
+        ],
+      })
       .toArray();
     res.json({
       ...profile(u),
@@ -198,11 +216,15 @@ export function createApp(cfg: Config) {
       "INVALID_SETTINGS",
       400,
     );
-    const owner = await db().users.findOne({ email: ownerEmail });
+    const owner = await db().users.findOne({
+      email: ownerEmail,
+      ...tenantFilter(tenantOf(admin)),
+    });
     ensure(owner, "OWNER_ACCOUNT_REQUIRED", 404);
     const s: Shop = {
       ...input,
       _id: randomUUID(),
+      tenantId: tenantOf(admin),
       ownerId: owner._id,
       kitchen: [],
       throughput,
@@ -212,11 +234,19 @@ export function createApp(cfg: Config) {
       revision: 0,
       learningSince: Date.now(),
     };
-    await transaction(async (session) => {
-      await db().shops.insertOne(s, { session });
-      await audit(s._id, admin._id, "ONBOARD", input, session);
+    const invitation = await transaction(async (session) => {
+      ensure(
+        !(await db().shops.findOne({ code: s.code }, { session })),
+        "DUPLICATE",
+      );
+      return invite(
+        admin,
+        owner,
+        { role: "owner", draft: s, shopName: s.name },
+        session,
+      );
     });
-    res.status(201).json(s);
+    res.status(201).json(invitation);
   });
   api.get("/shops", async (_req, res) =>
     res.json((await db().shops.find().toArray()).map(summary)),
@@ -299,18 +329,27 @@ export function createApp(cfg: Config) {
   });
   api.post(base + "/staff", async (req, res) => {
     const memberEmail = email.parse(req.body?.email);
-    res.json(
-      await edit(req, true, "STAFF_ADD", async (s, session) => {
-        const u = await db().users.findOne({ email: memberEmail }, { session });
-        ensure(u, "USER_NOT_FOUND", 404);
-        await db().shops.updateOne(
-          { _id: s._id },
-          { $addToSet: { kitchen: u._id } },
-          { session },
-        );
-        return { member: u._id };
-      }),
-    );
+    const actor = await current(req, cfg);
+    const invitation = await transaction(async (session) => {
+      const s = await lockShop(id.parse(req.params.shopId), session);
+      staff(s, actor, true);
+      const target = await db().users.findOne(
+        { email: memberEmail, ...tenantFilter(tenantOf(actor)) },
+        { session },
+      );
+      ensure(target, "USER_NOT_FOUND", 404);
+      ensure(
+        s.ownerId !== target._id && !s.kitchen.includes(target._id),
+        "ALREADY_STAFF",
+      );
+      return invite(
+        actor,
+        target,
+        { role: "kitchen", shopId: s._id, shopName: s.name },
+        session,
+      );
+    });
+    res.status(201).json(invitation);
   });
   api.get(base + "/menu", async (req, res) => {
     const s = await findShop(req);
@@ -532,6 +571,8 @@ export function createApp(cfg: Config) {
       .parse(req.body);
     const student = await db().users.findOne({
       qr: input.studentQr,
+      ...tenantFilter(tenantOf(u)),
+      active: { $ne: false },
       role: "student",
     });
     ensure(student, "UNKNOWN_STUDENT", 404);
@@ -594,7 +635,11 @@ export function createApp(cfg: Config) {
             ],
           }),
     });
-    ensure(u, "UNKNOWN_STUDENT", 404);
+    ensure(
+      u && u.active !== false && tenantOf(u) === tenantOf(operator),
+      "UNKNOWN_STUDENT",
+      404,
+    );
     await checkPin(u, pin);
     const { value, replay } = await serialize(shop._id, () =>
       once(
@@ -672,7 +717,7 @@ export function createApp(cfg: Config) {
         shopId: s._id,
         status: "READY",
         expiresAt: { $gt: Date.now() },
-      })
+      }, { projection: { token: 1, _id: 0 } })
       .toArray();
     res.json({ name: s.name, tokens: ready.map((o) => o.token) });
   });
@@ -698,7 +743,11 @@ export function createApp(cfg: Config) {
         },
         { session },
       );
-      ensure(account, "CHECK_STUDENT_ID", 403);
+      ensure(
+        account && tenantOf(account) === tenantOf(u),
+        "CHECK_STUDENT_ID",
+        403,
+      );
       const order = await db().orders.findOneAndUpdate(
         {
           _id: orderId,
@@ -924,12 +973,16 @@ export function createApp(cfg: Config) {
     });
   });
   api.get("/admin/dashboard", async (req, res) => {
-    await current(req, cfg, "admin");
+    const admin = await current(req, cfg, "admin");
+    const scope = tenantFilter(tenantOf(admin));
+    const shopIds = await db().shops.distinct("_id", scope);
+    const userIds = await db().users.distinct("_id", scope);
     const from = midnight(Date.now());
     const sales = await db()
       .orders.aggregate([
         {
           $match: {
+            shopId: { $in: shopIds },
             createdAt: { $gte: from },
             status: { $ne: "CANCELLED_BY_STAFF" },
           },
@@ -945,7 +998,7 @@ export function createApp(cfg: Config) {
       .toArray();
     const funds = await db()
       .ledger.aggregate([
-        { $match: { at: { $gte: from } } },
+        { $match: { userId: { $in: userIds }, at: { $gte: from } } },
         { $group: { _id: "$kind", paise: { $sum: "$delta" } } },
       ])
       .toArray();
@@ -984,7 +1037,7 @@ export function createApp(cfg: Config) {
     else if (e.status === 400 || e.status === 413)
       res.status(e.status).json({ code: "INVALID_BODY" });
     else {
-      console.error("API failure", e.name, e.code);
+      logEvent("error", "api_failure", { errno: Number.isInteger(e?.code) ? e.code : undefined });
       res.status(500).json({ code: "INTERNAL_ERROR" });
     }
   };

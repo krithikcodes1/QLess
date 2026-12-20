@@ -1,5 +1,6 @@
 import { beforeAll, afterAll, test, expect } from "vitest";
-import { MongoMemoryReplSet } from "mongodb-memory-server-core";
+import { testReplica } from "./replica.ts";
+import type { MongoMemoryReplSet } from "mongodb-memory-server-core";
 import mongoose from "mongoose";
 import supertest from "supertest";
 import { io as client } from "socket.io-client";
@@ -15,6 +16,7 @@ const config = {
   origin: "http://localhost:5173",
   domain: "campus.test",
   simulator: true,
+  demo: true,
   secure: false,
 };
 const { server, io, tick } = createApp(config);
@@ -41,7 +43,7 @@ const book = (u: User, key: string = randomUUID(), input = cart) =>
     .set("Idempotency-Key", key)
     .send({ ...input, pin: credentials.pin });
 beforeAll(async () => {
-  rs = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+  rs = await testReplica();
   await connect(rs.getUri("test"));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   // Keep business time away from closing, regardless of when CI runs.
@@ -59,7 +61,7 @@ beforeAll(async () => {
     "counter",
   );
   student = await createUser({ ...credentials, email: "student@campus.test" });
-  shop = (
+  const firstInvite = (
     await api
       .post("/api/shops")
       .set(auth(admin))
@@ -77,6 +79,12 @@ beforeAll(async () => {
       })
       .expect(201)
   ).body;
+  await api
+    .post("/api/invitations/" + firstInvite.invitationId)
+    .set(auth(owner))
+    .send({ action: "accept" })
+    .expect(200);
+  shop = (await db().shops.findOne({ code: "CB" }))!;
   base = "/api/shops/" + shop._id;
   const m = await api
     .post(base + "/menu")
@@ -100,7 +108,7 @@ afterAll(async () => {
   await mongoose.disconnect();
   await rs?.stop();
 });
-test("open email sign-up with unique registerNo, login, protected queue and PIN cooldown", async () => {
+test("demo email sign-up with unique registerNo, login, protected queue and PIN cooldown", async () => {
   const data = {
     email: "new@gmail.com",
     registerNo: "2025506094",
@@ -409,7 +417,7 @@ test("40 successful payments and live kitchen events during a rush", async () =>
   }
 }, 20000);
 test("owner boundaries, repricing, pause and capacity reductions", async () => {
-  const other = (
+  const juiceInvite = (
     await api
       .post("/api/shops")
       .set(auth(admin))
@@ -427,6 +435,12 @@ test("owner boundaries, repricing, pause and capacity reductions", async () => {
       })
       .expect(201)
   ).body;
+  await api
+    .post("/api/invitations/" + juiceInvite.invitationId)
+    .set(auth(student))
+    .send({ action: "accept" })
+    .expect(200);
+  const other = (await db().shops.findOne({ code: "JC" }))!;
   const path = "/api/shops/" + other._id;
   await api
     .get(path + "/queue")
@@ -724,14 +738,40 @@ test("shop application, staff access changes, suspension and campus reporting", 
     .send({ code: "NC" })
     .expect(403);
   await api.post(decision).set(auth(admin)).send({ code: "NC" }).expect(200);
+  const pending = (
+    await api.get("/api/invitations").set(auth(applicant)).expect(200)
+  ).body;
+  expect(pending[0].role).toBe("owner");
+  expect(await db().shops.findOne({ code: "NC" })).toBeNull();
+  await api
+    .post("/api/invitations/" + pending[0]._id)
+    .set(auth(applicant))
+    .send({ action: "accept" })
+    .expect(200);
   const s = await db().shops.findOne({ code: "NC" });
   expect(s?.paused).toBe(true);
   const path = "/api/shops/" + s!._id;
-  await api
+  const issued = await api
     .post(path + "/staff")
     .set(auth(applicant))
     .send({ email: owner.email })
-    .expect(200);
+    .expect(201);
+  const respond = "/api/invitations/" + issued.body.invitationId;
+  await api
+    .get(path + "/queue")
+    .set(auth(owner))
+    .expect(403);
+  await api
+    .post(respond)
+    .set(auth(student))
+    .send({ action: "accept" })
+    .expect(404);
+  const race = await Promise.all(
+    [1, 2].map(() =>
+      api.post(respond).set(auth(owner)).send({ action: "accept" }),
+    ),
+  );
+  expect(race.map((r) => r.status).sort()).toEqual([200, 404]);
   await api
     .get(path + "/queue")
     .set(auth(owner))
@@ -741,6 +781,11 @@ test("shop application, staff access changes, suspension and campus reporting", 
     .set(auth(applicant))
     .send({})
     .expect(200);
+  await api
+    .get(path + "/queue")
+    .set(auth(owner))
+    .expect(401);
+  owner = (await db().users.findOne({ _id: owner._id }))!;
   await api
     .get(path + "/queue")
     .set(auth(owner))
@@ -769,6 +814,29 @@ test("shop application, staff access changes, suspension and campus reporting", 
     (await api.get("/api/admin/people").set(auth(admin))).text,
   ).not.toContain("passwordHash");
 });
+test("one code cannot cross contacts or purposes, and only one concurrent redemption wins", async () => {
+  const email = "race@campus.test";
+  const user = await createUser({ ...credentials, email });
+  const { body } = await api
+    .post("/api/auth/challenge")
+    .send({ email, purpose: "recover" })
+    .expect(200);
+  const reset = { ...credentials, email, code: body.previewCode };
+  await api
+    .post("/api/auth/register")
+    .send({ ...reset, registerNo: "RACE123" })
+    .expect(403);
+  await api
+    .post("/api/auth/recover")
+    .send({ ...reset, email: "another@campus.test" })
+    .expect(403);
+  const results = await Promise.all(
+    [1, 2].map(() => api.post("/api/auth/recover").send(reset)),
+  );
+  expect(results.map((r) => r.status).sort()).toEqual([204, 403]);
+  expect((await db().users.findOne({ _id: user._id }))?.version).toBe(1);
+});
+
 test("mailbox recovery is single-use, expires and revokes previously issued cookies", async () => {
   const email = "reset@campus.test",
     user = await createUser({ ...credentials, email }),
@@ -886,3 +954,99 @@ test("repeated lunch waves across three shops deliver every token and kitchen up
     socket.close();
   }
 }, 45000);
+
+test("campus invites can be cancelled, declined or expired, and admin access requires enrollment", async () => {
+  const target = await createUser({
+    ...credentials,
+    email: "invited@campus.test",
+  });
+  const path = "/api/admin/people/" + target._id;
+  const issue = async (role: string) => {
+    const result = await api
+      .patch(path)
+      .set(auth(admin))
+      .send({ role })
+      .expect(201);
+    return "/api/invitations/" + result.body.invitationId;
+  };
+  const respond = (url: string, actor: User, action: string) =>
+    api.post(url).set(auth(actor)).send({ action });
+  await api
+    .patch(path)
+    .set(auth(student))
+    .send({ role: "counter" })
+    .expect(403);
+  const cancelled = await issue("counter");
+  await respond(cancelled, target, "cancel").expect(404);
+  await respond(cancelled, admin, "cancel").expect(200);
+  await respond(cancelled, target, "accept").expect(404);
+  const declined = await issue("counter");
+  await respond(declined, target, "decline").expect(200);
+  await respond(declined, target, "accept").expect(404);
+  const expired = await issue("counter");
+  await db().invitations.updateOne(
+    { recipientId: target._id },
+    { $set: { expires: new Date(0) } },
+  );
+  await respond(expired, target, "accept").expect(404);
+  const privileged = await issue("admin");
+  await respond(privileged, target, "accept").expect(403);
+  expect((await db().users.findOne({ _id: target._id }))?.role).toBe("student");
+  await respond(privileged, admin, "cancel").expect(200);
+  const cashier = await issue("counter");
+  await respond(cashier, target, "accept").expect(200);
+  await api.get("/api/me").set(auth(target)).expect(401);
+  const promoted = (await db().users.findOne({ _id: target._id }))!;
+  await api.get("/api/counter/today").set(auth(promoted)).expect(200);
+  await api.patch(path).set(auth(admin)).send({ role: "student" }).expect(200);
+  await api.get("/api/counter/today").set(auth(promoted)).expect(401);
+}, 15000);
+
+test("campus staff cannot see or assign accounts and shop permissions across tenants", async () => {
+  const other = await createUser({
+    ...credentials,
+    email: "remote@other.test",
+    tenantId: "other",
+  });
+  const directory = await api
+    .get("/api/admin/people")
+    .set(auth(admin))
+    .expect(200);
+  expect(directory.text).not.toContain(other.email);
+  await api
+    .patch("/api/admin/people/" + other._id)
+    .set(auth(admin))
+    .send({ role: "counter" })
+    .expect(404);
+  await api
+    .post(base + "/staff")
+    .set(auth(owner))
+    .send({ email: other.email })
+    .expect(404);
+  const foreignShop = {
+    ...shop,
+    _id: randomUUID(),
+    code: "EXT",
+    tenantId: "other",
+    ownerId: other._id,
+    kitchen: [owner._id],
+  };
+  await db().shops.insertOne(foreignShop);
+  const path = "/api/shops/" + foreignShop._id;
+  await api
+    .get(path + "/queue")
+    .set(auth(owner))
+    .expect(403);
+  await api
+    .get(path + "/staff")
+    .set(auth(admin))
+    .expect(403);
+  await api
+    .patch("/api/admin/shops/" + foreignShop._id)
+    .set(auth(admin))
+    .send({ suspended: true, reason: "test" })
+    .expect(403);
+  expect((await api.get("/api/session").set(auth(owner))).text).not.toContain(
+    foreignShop._id,
+  );
+});

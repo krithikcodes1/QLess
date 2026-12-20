@@ -4,3 +4,5 @@
 **/.git
 **/*.log
 **/.DS_Store
+.qless-db/
+.qless-verified-db/

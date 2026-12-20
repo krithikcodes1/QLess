@@ -1,4 +1,4 @@
-import { MongoMemoryReplSet } from "mongodb-memory-server-core";
+import { testReplica } from "./replica.ts";
 import mongoose from "mongoose";
 import { randomUUID } from "node:crypto";
 
@@ -7,7 +7,7 @@ import { seed } from "../src/seed.ts";
 import { createApp } from "../src/app.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-const rs = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+const rs = await testReplica();
 const origin = "http://127.0.0.1:4191";
 process.env.SERVE_WEB = "true";
 const { server, io, tick } = createApp({

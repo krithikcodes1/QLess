@@ -1,43 +1,99 @@
 import { randomInt, randomUUID } from "node:crypto";
 import bcrypt from "bcrypt";
-import nodemailer from "nodemailer";
 import type { Router, RequestHandler } from "express";
 import type { Server } from "socket.io";
 import { email, login, pin, registerNo, z } from "@qless/shared";
-import { cookie, createUser, profile, sign, type Config } from "./auth.ts";
+import {
+  cookie,
+  createSessionRecord,
+  createUser,
+  profile,
+  sign,
+  type Config,
+} from "./auth.ts";
+import { sendEmailCode } from "./email.ts";
 import { db, ensure } from "./db.ts";
 
-const codeField = z.string().regex(/^[A-Za-z0-9]{6}$/);
-const phoneField = z.string().regex(/^\+\d{7,15}$/, "Use E.164 format like +919876543210");
-const accountRole = z.enum(["student", "kitchen", "owner", "counter", "admin"]);
-
-const registerForm = z.strictObject({
+const contactFields = {
   email: email.optional(),
-  phone: phoneField.optional(),
+  phone: z
+    .string()
+    .regex(/^\+\d{7,15}$/)
+    .optional(),
   channel: z.enum(["email", "phone"]).optional(),
+};
+const challengeForm = z.strictObject({
+  ...contactFields,
+  purpose: z.enum(["register", "recover"]),
+});
+const recoverForm = z.strictObject({
+  ...contactFields,
   password: login.shape.password,
   pin,
-  code: codeField.optional(),
-  captchaId: z.string().optional(),
-  captchaCode: codeField.optional(),
+  code: z.string().regex(/^\d{6}$/),
+});
+const registerForm = recoverForm.extend({
   registerNo: registerNo.optional(),
-  role: accountRole.optional(),
+  role: z.enum(["student", "kitchen", "owner", "counter", "admin"]).optional(),
   shopId: z.string().optional(),
   shopName: z.string().trim().min(2).max(80).optional(),
 });
 
-const recoverForm = z.strictObject({
-  email: email.optional(),
-  phone: phoneField.optional(),
-  channel: z.enum(["email", "phone"]).optional(),
-  password: login.shape.password,
-  pin,
-  code: codeField.optional(),
-  captchaId: z.string().optional(),
-  captchaCode: codeField.optional(),
-});
+// Never attach a second, unverified contact to an account.
+export function challengeTarget(
+  cfg: Config,
+  input: z.infer<typeof challengeForm>,
+) {
+  const { email, phone, purpose } = input;
+  ensure(!!email !== !!phone, "ONE_CONTACT_REQUIRED", 400);
+  const channel = phone ? "phone" : "email";
+  ensure(!input.channel || input.channel === channel, "CHANNEL_MISMATCH", 400);
+  if (cfg.staging)
+    ensure(email?.endsWith("@" + cfg.domain.toLowerCase()), "COLLEGE_EMAIL_REQUIRED", 403);
+  if (cfg.localEmail && !cfg.secure) {
+    ensure(email, "EMAIL_REQUIRED", 400);
+    if (cfg.mailer?.provider === "resend" && cfg.mailer.config.testRecipient)
+      ensure(
+        email === cfg.mailer.config.testRecipient,
+        "RESEND_TEST_RECIPIENT_ONLY",
+        403,
+      );
+  } else if (purpose === "register" && !cfg.demo) {
+    ensure(
+      email?.endsWith("@" + cfg.domain.toLowerCase()),
+      "COLLEGE_EMAIL_REQUIRED",
+      403,
+    );
+  }
+  const target = (phone ?? email)!;
+  return { channel, target, _id: purpose + ":" + target } as const;
+}
 
-async function sendSmsOtp(toPhone: string, code: string, purpose: string): Promise<boolean> {
+// Phone accounts use a synthetic email. It must never serve as a reset address.
+function recoveryAccount(channel: "phone" | "email", target: string) {
+  return channel === "phone"
+    ? { phone: target }
+    : { email: target, phone: { $exists: false } };
+}
+
+async function consumeCode(cfg: Config, _id: string, code: string) {
+  const challenges = db().challenges;
+  const filter = { _id, remaining: { $gt: 0 }, expires: { $gt: new Date() } };
+  const valid = await challenges.findOneAndDelete({
+    ...filter,
+    hash: sign(cfg, _id + code),
+  });
+  if (!valid) {
+    await challenges.updateOne(filter, { $inc: { remaining: -1 } });
+    ensure(false, "INVALID_OR_EXPIRED_CODE", 403);
+  }
+}
+
+async function sendSmsOtp(
+  toPhone: string,
+  code: string,
+  purpose: string,
+): Promise<boolean> {
   const sid = process.env.TWILIO_ACCOUNT_SID?.trim();
   const token = process.env.TWILIO_AUTH_TOKEN?.trim();
   const from = process.env.TWILIO_FROM?.trim();
@@ -65,15 +121,21 @@ async function sendSmsOtp(toPhone: string, code: string, purpose: string): Promi
 
   const smsRelayUrl = process.env.SMS_RELAY_URL?.trim();
   const smsRelayToken = process.env.SMS_RELAY_TOKEN?.trim();
-  if (smsRelayUrl && smsRelayToken) {
+  if (smsRelayUrl?.startsWith("https://") && smsRelayToken) {
     const r = await fetch(smsRelayUrl, {
+      redirect: "error",
       method: "POST",
       signal: AbortSignal.timeout(5000),
       headers: {
         Authorization: `Bearer ${smsRelayToken}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ phone: toPhone, code, purpose, expiresInSeconds: 600 }),
+      body: JSON.stringify({
+        phone: toPhone,
+        code,
+        purpose,
+        expiresInSeconds: 600,
+      }),
     }).catch(() => null);
     return !!r?.ok;
   }
@@ -112,50 +174,9 @@ async function sendSmsOtp(toPhone: string, code: string, purpose: string): Promi
 async function sendEmailOtp(
   toEmail: string,
   code: string,
-  purpose: string,
+  purpose: "register" | "recover",
   cfg: Config,
 ): Promise<boolean> {
-  const gmailUser = process.env.GMAIL_USER?.trim();
-  const gmailPass = process.env.GMAIL_APP_PASSWORD?.trim();
-  if (gmailUser && gmailPass) {
-    try {
-      const transporter = nodemailer.createTransport({
-        service: "gmail",
-        auth: { user: gmailUser, pass: gmailPass },
-      });
-      await transporter.sendMail({
-        from: `"QLess Campus" <${gmailUser}>`,
-        to: toEmail,
-        subject: `Your QLess ${purpose} verification code: ${code}`,
-        text: `Your QLess ${purpose} verification code is ${code}. It expires in 10 minutes.`,
-        html: `<div style="font-family:sans-serif;padding:20px"><h2>QLess Verification</h2><p>Your ${purpose} verification code is:</p><h1 style="letter-spacing:4px;color:#FF3D14">${code}</h1><p>This code expires in 10 minutes.</p></div>`,
-      });
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  const resendKey = process.env.RESEND_API_KEY?.trim();
-  if (resendKey) {
-    const from = process.env.RESEND_FROM?.trim() || "QLess <onboarding@resend.dev>";
-    const r = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      signal: AbortSignal.timeout(5000),
-      headers: {
-        Authorization: `Bearer ${resendKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from,
-        to: [toEmail],
-        subject: `Your QLess ${purpose} verification code: ${code}`,
-        text: `Your QLess ${purpose} verification code is ${code}. It expires in 10 minutes.`,
-      }),
-    }).catch(() => null);
-    return !!r?.ok;
-  }
-
   if (cfg.relay) {
     const r = await fetch(cfg.relay.url, {
       method: "POST",
@@ -175,7 +196,7 @@ async function sendEmailOtp(
     return !!r?.ok;
   }
 
-  return false;
+  return cfg.mailer ? sendEmailCode(cfg.mailer, toEmail, code, purpose) : false;
 }
 
 export function identity(
@@ -184,135 +205,80 @@ export function identity(
   sensitive: RequestHandler,
   io: Server,
 ) {
-  api.get("/auth/captcha", sensitive, async (_req, res) => {
-    const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    let text = "";
-    for (let i = 0; i < 6; i++) {
-      text += alphabet[randomInt(alphabet.length)];
-    }
-    const captchaId = randomUUID();
-    const _id = `captcha:${captchaId}`;
-    await db().challenges.insertOne({
-      _id,
-      sent: Date.now(),
-      hash: sign(cfg, _id + text),
-      remaining: 5,
-      expires: new Date(Date.now() + 600000),
-    });
-
-    const chars = text
-      .split("")
-      .map((ch, idx) => {
-        const x = 22 + idx * 30;
-        const y = 34 + (idx % 2 === 0 ? -3 : 4);
-        const rot = (idx % 2 === 0 ? -1 : 1) * (5 + (idx % 3) * 4);
-        const color = idx % 3 === 0 ? "#FF3D14" : "#111111";
-        return `<text x="${x}" y="${y}" fill="${color}" font-family="monospace" font-size="26" font-weight="800" transform="rotate(${rot} ${x} ${y})">${ch}</text>`;
-      })
-      .join("");
-
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="210" height="54" viewBox="0 0 210 54"><rect width="210" height="54" rx="10" fill="#EFE9DD"/><line x1="8" y1="18" x2="202" y2="38" stroke="#D9D1C1" stroke-width="2"/><line x1="12" y1="40" x2="196" y2="14" stroke="#D9D1C1" stroke-width="2"/>${chars}</svg>`;
-    res.json({ captchaId, svg });
-  });
-
   api.post("/auth/challenge", sensitive, async (req, res) => {
-    const parsed = z
-      .strictObject({
-        email: email.optional(),
-        phone: phoneField.optional(),
-        channel: z.enum(["email", "phone"]).optional(),
-        purpose: z.enum(["register", "recover"]),
-      })
-      .parse(req.body);
-
-    const channel = parsed.channel || (parsed.phone ? "phone" : "email");
-    const target = channel === "phone" ? parsed.phone : parsed.email;
-    ensure(target, channel === "phone" ? "PHONE_REQUIRED" : "EMAIL_REQUIRED", 400);
-
-    const _id = `${parsed.purpose}:${target}`;
+    const parsed = challengeForm.parse(req.body);
+    const { channel, target, _id } = challengeTarget(cfg, parsed);
+    const response = { deliveredTo: target, channel, sent: true };
+    if (
+      !cfg.demo &&
+      parsed.purpose === "recover" &&
+      !(await db().users.findOne(recoveryAccount(channel, target), {
+        projection: { _id: 1 },
+      }))
+    ) {
+      res.json(response);
+      return;
+    }
     const code = randomInt(1000000).toString().padStart(6, "0");
-    const preview = cfg.simulator && (!cfg.secure || !!cfg.demo);
-
     const challenges = db().challenges;
-    const issued = await challenges.findOneAndUpdate(
-      { _id, sent: { $lte: Date.now() - 30000 } },
-      {
-        $set: {
-          sent: Date.now(),
-          hash: sign(cfg, _id + code),
-          remaining: 5,
-          expires: new Date(new Date().getTime() + 600000),
-        },
-      },
-      { returnDocument: "after" },
+    const challenge = {
+      sent: Date.now(),
+      hash: sign(cfg, _id + code),
+      remaining: cfg.demo ? 5 : 0,
+      expires: new Date(new Date().getTime() + 600000),
+    };
+    // A recent challenge cannot match the filter. Its unique _id prevents a second insert.
+    try {
+      await challenges.updateOne(
+        { _id, sent: { $lte: challenge.sent - 30000 } },
+        { $set: challenge },
+        { upsert: true },
+      );
+    } catch (e) {
+      if ((e as { code?: number }).code === 11000)
+        ensure(false, "WAIT_30_SECONDS", 429);
+      throw e;
+    }
+
+    if (cfg.demo) {
+      res.json({ ...response, previewCode: code, simulated: true });
+      return;
+    }
+    const delivered =
+      channel === "phone"
+        ? await sendSmsOtp(target, code, parsed.purpose)
+        : await sendEmailOtp(target, code, parsed.purpose, cfg);
+    if (!delivered) {
+      ensure(
+        false,
+        channel === "phone"
+          ? "SMS_DELIVERY_UNAVAILABLE"
+          : "CAMPUS_EMAIL_UNAVAILABLE",
+        503,
+      );
+    }
+    // Only an accepted delivery can activate the code. Ignore late replies for replaced codes.
+    const activated = await challenges.updateOne(
+      { _id, hash: challenge.hash, sent: challenge.sent },
+      { $set: { remaining: 5 } },
     );
-    if (!issued) {
-      try {
-        await challenges.insertOne({
-          _id,
-          sent: Date.now(),
-          hash: sign(cfg, _id + code),
-          remaining: 5,
-          expires: new Date(new Date().getTime() + 600000),
-        });
-      } catch (e) {
-        if ((e as { code?: number }).code === 11000)
-          ensure(false, "WAIT_30_SECONDS", 429);
-        throw e;
-      }
-    }
-
-    let deliveredLive = false;
-    if (channel === "phone") {
-      deliveredLive = await sendSmsOtp(target, code, parsed.purpose);
-      if (!preview) ensure(deliveredLive, "SMS_DELIVERY_UNAVAILABLE", 503);
-    } else {
-      deliveredLive = await sendEmailOtp(target, code, parsed.purpose, cfg);
-      if (!preview) ensure(deliveredLive, "CAMPUS_EMAIL_UNAVAILABLE", 503);
-    }
-
-    res.json({
-      deliveredTo: target,
-      channel,
-      sent: true,
-      ...(preview && !deliveredLive ? { previewCode: code, simulated: true } : {}),
-    });
+    ensure(activated.matchedCount === 1, "INVALID_OR_EXPIRED_CODE", 409);
+    res.json(response);
   });
 
   api.post("/auth/register", sensitive, async (req, res) => {
-    const { code, captchaId, captchaCode, role = "student", shopId, shopName, channel, ...data } =
-      registerForm.parse(req.body);
-    if (role === "student") {
+    const {
+      code,
+      role = "student",
+      shopId,
+      shopName,
+      ...data
+    } = registerForm.parse(req.body);
+    ensure(role === "student" || cfg.demo, "ROLE_REGISTRATION_RESTRICTED", 403);
+    if (role === "student")
       ensure(data.registerNo, "REGISTER_NO_REQUIRED", 400);
-    }
-    if (role !== "student") {
-      ensure(
-        cfg.demo || cfg.simulator || process.env.ALLOW_ROLE_REGISTRATION === "true",
-        "ROLE_REGISTRATION_RESTRICTED",
-        403,
-      );
-    }
-
-    const usePhone = channel === "phone" || (!data.email && !!data.phone);
-    const target = usePhone ? data.phone : data.email;
-    ensure(target, "EMAIL_OR_PHONE_REQUIRED", 400);
-
-    const _id = captchaId ? `captcha:${captchaId}` : `register:${target}`;
-    const suppliedCode = (captchaId ? captchaCode : code)?.toUpperCase() || "";
-    ensure(suppliedCode.length === 6, "INVALID_OR_EXPIRED_CODE", 403);
-    const filter = {
-      _id,
-      remaining: { $gt: 0 },
-      expires: { $gt: new Date() },
-    };
-    const valid = await db().challenges.findOneAndDelete({
-      ...filter,
-      hash: sign(cfg, _id + suppliedCode),
-    });
-    if (!valid) {
-      await db().challenges.updateOne(filter, { $inc: { remaining: -1 } });
-      ensure(false, captchaId ? "INVALID_CAPTCHA" : "INVALID_OR_EXPIRED_CODE", 403);
-    }
+    const { _id } = challengeTarget(cfg, { ...data, purpose: "register" });
+    await consumeCode(cfg, _id, code);
 
     const resolvedEmail =
       data.email || `${data.phone!.replace("+", "")}@mobile.${cfg.domain}`;
@@ -381,36 +347,24 @@ export function identity(
     }
 
     res
-      .setHeader("Set-Cookie", cookie(cfg, u))
+      .setHeader(
+        "Set-Cookie",
+        cookie(cfg, u, await createSessionRecord(u, req)),
+      )
       .status(201)
       .json(profile(u));
   });
 
   api.post("/auth/recover", sensitive, async (req, res) => {
-    const { code, captchaId, captchaCode, channel, ...data } = recoverForm.parse(req.body);
-    const usePhone = channel === "phone" || (!data.email && !!data.phone);
-    const target = usePhone ? data.phone : data.email;
-    ensure(target, "EMAIL_OR_PHONE_REQUIRED", 400);
-
-    const _id = captchaId ? `captcha:${captchaId}` : `recover:${target}`;
-    const suppliedCode = (captchaId ? captchaCode : code)?.toUpperCase() || "";
-    ensure(suppliedCode.length === 6, "INVALID_OR_EXPIRED_CODE", 403);
-    const filter = {
-      _id,
-      remaining: { $gt: 0 },
-      expires: { $gt: new Date() },
-    };
-    const valid = await db().challenges.findOneAndDelete({
-      ...filter,
-      hash: sign(cfg, _id + suppliedCode),
+    const { code, ...data } = recoverForm.parse(req.body);
+    const { _id, target, channel } = challengeTarget(cfg, {
+      ...data,
+      purpose: "recover",
     });
-    if (!valid) {
-      await db().challenges.updateOne(filter, { $inc: { remaining: -1 } });
-      ensure(false, captchaId ? "INVALID_CAPTCHA" : "INVALID_OR_EXPIRED_CODE", 403);
-    }
+    await consumeCode(cfg, _id, code);
 
     const user = await db().users.findOneAndUpdate(
-      usePhone ? { phone: target } : { email: target },
+      recoveryAccount(channel, target),
       {
         $set: {
           passwordHash: await bcrypt.hash(data.password, 10),
@@ -418,10 +372,15 @@ export function identity(
           attempts: 0,
           lockedUntil: 0,
         },
+        $unset: { pendingMfa: "" },
         $inc: { version: 1 },
       },
     );
     ensure(user, "ACCOUNT_NOT_FOUND", 404);
+    await db().sessions.updateMany(
+      { userId: user._id },
+      { $set: { revoked: true } },
+    );
     io.in("user:" + user._id).disconnectSockets();
     res.setHeader("Set-Cookie", cookie(cfg)).sendStatus(204);
   });

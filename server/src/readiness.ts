@@ -1,15 +1,20 @@
+import bcrypt from "bcrypt";
+import { rateLimit } from "express-rate-limit";
+import { revokeAccess } from "./invitations.ts";
+import { beginEnrollment, confirmEnrollment } from "./mfa.ts";
 import type { Router } from "express";
 import type { Server } from "socket.io";
-import { randomBytes, randomUUID } from "node:crypto";
-import { z, id } from "@qless/shared";
+import { randomUUID } from "node:crypto";
+import { z, id, login } from "@qless/shared";
 import {
+  SESSION_SECONDS,
   authenticate,
+  cookie,
+  createSessionRecord,
   current,
-  generateMfaOtp,
   staff,
   tenantFilter,
   tenantOf,
-  verifyMfaOtp,
   type Config,
 } from "./auth.ts";
 import { audit, db, ensure, transaction } from "./db.ts";
@@ -48,7 +53,6 @@ export function mountReadinessRoutes(api: Router, cfg: Config, io: Server) {
     );
     if (!result.ok) {
       logEvent("warn", "payment_webhook_rejected", {
-        eventId: parsed.eventId,
         reason: result.error,
       });
       res.status(result.status).json({ error: result.error });
@@ -142,18 +146,27 @@ export function mountReadinessRoutes(api: Router, cfg: Config, io: Server) {
     const tId = u
       ? tenantOf(u)
       : String(req.headers["x-tenant-id"] || "main");
-    const list = await db().shops.find(tenantFilter(tId)).toArray();
+    const list = await db()
+      .shops.find(tenantFilter(tId), {
+        projection: { name: 1, code: 1, openMinute: 1, closeMinute: 1, paused: 1, suspended: 1 },
+      })
+      .toArray();
     res.json(list);
   });
 
   api.get("/tenant/orders", async (req, res) => {
     const u = await current(req, cfg);
     const tId = tenantOf(u);
-    const filter =
-      u.role === "admin"
-        ? tenantFilter(tId)
-        : { ...tenantFilter(tId), customerId: u._id };
-    const orders = await db().orders.find(filter).sort({ createdAt: -1 }).limit(50).toArray();
+    // Order documents inherit campus membership from the shop.
+    const shopIds = await db().shops.distinct("_id", tenantFilter(tId));
+    const orders = await db()
+      .orders.find({
+        shopId: { $in: shopIds },
+        ...(u.role === "admin" ? {} : { customerId: u._id }),
+      })
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .toArray();
     res.json(orders);
   });
 
@@ -161,7 +174,11 @@ export function mountReadinessRoutes(api: Router, cfg: Config, io: Server) {
   api.get("/auth/sessions", async (req, res) => {
     const u = await current(req, cfg);
     const list = await db()
-      .sessions.find({ userId: u._id, revoked: { $ne: true } })
+      .sessions.find({
+        userId: u._id,
+        revoked: { $ne: true },
+        createdAt: { $gt: Date.now() - SESSION_SECONDS * 1000 },
+      })
       .sort({ lastSeen: -1 })
       .toArray();
     res.json(list);
@@ -174,23 +191,25 @@ export function mountReadinessRoutes(api: Router, cfg: Config, io: Server) {
       { $set: { revoked: true } },
     );
     ensure(resDel.matchedCount, "SESSION_NOT_FOUND", 404);
+    io.in("user:" + u._id).disconnectSockets();
     res.json({ ok: true });
   });
 
-  api.post("/auth/mfa/setup", async (req, res) => {
+  const mfaLimit = rateLimit({ windowMs: 60000, limit: 10 });
+  api.post("/auth/mfa/setup", mfaLimit, async (req, res) => {
     const u = await current(req, cfg);
-    const secret = randomBytes(16).toString("hex");
-    await db().users.updateOne({ _id: u._id }, { $set: { mfaSecret: secret } });
-    const currentOtp = generateMfaOtp(secret);
-    res.json({ secret, currentOtp });
+    const password = login.shape.password.parse(req.body?.password);
+    ensure(await bcrypt.compare(password, u.passwordHash), "BAD_CREDENTIALS", 401);
+    res.json(await beginEnrollment(u, cfg.mfaKey));
   });
 
-  api.post("/auth/mfa/verify", async (req, res) => {
+  api.post("/auth/mfa/verify", mfaLimit, async (req, res) => {
     const u = await current(req, cfg);
     const code = z.string().regex(/^\d{6}$/).parse(req.body?.code);
-    ensure(u.mfaSecret && verifyMfaOtp(u.mfaSecret, code), "INVALID_MFA_CODE", 400);
-    await db().users.updateOne({ _id: u._id }, { $set: { mfaEnabled: true } });
-    res.json({ mfaEnabled: true });
+    const updated = await confirmEnrollment(u, code, cfg.mfaKey);
+    io.in("user:" + u._id).disconnectSockets();
+    const sid = await createSessionRecord(updated, req);
+    res.setHeader("Set-Cookie", cookie(cfg, updated, sid, true)).json({ mfaEnabled: true });
   });
 
   api.post("/admin/users/:userId/deactivate", async (req, res) => {
@@ -199,6 +218,7 @@ export function mountReadinessRoutes(api: Router, cfg: Config, io: Server) {
     ensure(targetId !== adminUser._id, "CANNOT_DEACTIVATE_SELF", 400);
     const target = await db().users.findOne({
       _id: targetId,
+      role: { $ne: "superadmin" },
       ...tenantFilter(tenantOf(adminUser)),
     });
     ensure(target, "USER_NOT_FOUND", 404);
@@ -209,16 +229,12 @@ export function mountReadinessRoutes(api: Router, cfg: Config, io: Server) {
         { $set: { active: false }, $inc: { version: 1 } },
         { session },
       );
-      await db().sessions.updateMany(
-        { userId: targetId },
-        { $set: { revoked: true } },
-        { session },
-      );
+      await revokeAccess(targetId,session);
       await audit(
         "campus",
         adminUser._id,
         "USER_DEACTIVATED",
-        { targetId, email: target.email },
+        { targetId },
         session,
       );
     });
@@ -282,7 +298,6 @@ export function mountReadinessRoutes(api: Router, cfg: Config, io: Server) {
       _id: randomUUID(),
       tenantId: tenantOf(u),
       userId: u._id,
-      userEmail: u.email,
       ...(input.token ? { token: input.token } : {}),
       category: input.category,
       subject: input.subject,
@@ -302,7 +317,11 @@ export function mountReadinessRoutes(api: Router, cfg: Config, io: Server) {
       u.role === "admin"
         ? tenantFilter(tId)
         : { ...tenantFilter(tId), userId: u._id };
-    const tickets = await db().tickets.find(query).sort({ createdAt: -1 }).limit(50).toArray();
+    const tickets = await db()
+      .tickets.find(query, { projection: { userEmail: 0 } })
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .toArray();
     res.json(tickets);
   });
 
@@ -317,7 +336,7 @@ export function mountReadinessRoutes(api: Router, cfg: Config, io: Server) {
     const updated = await db().tickets.findOneAndUpdate(
       { _id: String(req.params.ticketId), ...tenantFilter(tenantOf(u)) },
       { $set: { ...input, updatedAt: Date.now() } },
-      { returnDocument: "after" },
+      { returnDocument: "after", projection: { userEmail: 0 } },
     );
     ensure(updated, "TICKET_NOT_FOUND", 404);
     res.json(updated);

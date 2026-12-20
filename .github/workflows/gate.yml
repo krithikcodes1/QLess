@@ -1,0 +1,35 @@
+name: QLess verification
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Check browser and mail dependencies
+        run: |
+          google-chrome --version
+          node -e "require('nodemailer')"
+      - name: Run QLess gate
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run gate 2>&1 | tee gate.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qless-gate
+          path: |
+            gate.log
+            /tmp/ql*.png
+          retention-days: 7

@@ -7,6 +7,8 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: QLESS_ENV
+        value: demo
       - key: DEMO_MODE
         value: "true"
       - key: SIMULATED_GATEWAY

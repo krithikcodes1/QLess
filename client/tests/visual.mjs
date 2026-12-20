@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await chromium.launch({
+  channel: process.env.QLESS_BROWSER === "chromium" ? undefined : "chrome",
+  headless: true,
+});
 try {
   const p = await browser.newPage();
   p.on("pageerror", (e) => console.log(e.message));

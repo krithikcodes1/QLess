@@ -1,3 +1,4 @@
+import { Authenticator, Invitations, type Enrollment } from "./Access";
 import { Editor } from "./Adjust";
 import Rush from "./Rush";
 import { createRoot } from "react-dom/client";
@@ -36,7 +37,12 @@ import {
   WalletPage,
 } from "./Customer";
 import { Staff, Counter, Admin, Board } from "./Staff";
-import { SupportPage, LegalPage, SecurityPage, WelcomePage } from "./ReadinessPages";
+import {
+  SupportPage,
+  LegalPage,
+  SecurityPage,
+  WelcomePage,
+} from "./ReadinessPages";
 import "@fontsource-variable/inter/index.css";
 import "@fontsource-variable/manrope/index.css";
 import "./style.css";
@@ -51,37 +57,112 @@ const COUNTRY_CODES = [
   { code: "+81", label: "+81 (JP)" },
 ];
 
+function VerificationCode({
+  purpose,
+  channel,
+  target,
+}: {
+  purpose: "register" | "recover";
+  channel: "email" | "phone";
+  target: string;
+}) {
+  const { busy, run } = useAction();
+  const [sent, setSent] = useState<{ previewCode?: string }>();
+  const [code, setCode] = useState("");
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!seconds) return;
+    const timer = setTimeout(() => setSeconds(seconds - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [seconds]);
+  const send = () =>
+    run(async () => {
+      const result = await api<{ previewCode?: string }>("/auth/challenge", {
+        purpose,
+        channel,
+        [channel]: target,
+      });
+      setCode("");
+      setSent(result);
+      setSeconds(30);
+    });
+  return (
+    <div style={{ marginBottom: 18 }}>
+      <button
+        type="button"
+        className="chip"
+        disabled={!target || busy || seconds > 0}
+        onClick={send}
+      >
+        {busy
+          ? "Sending…"
+          : seconds
+            ? `Resend in ${seconds}s`
+            : sent
+              ? "Resend code"
+              : "Send verification code"}
+      </button>
+      <p role="status">
+        {sent?.previewCode
+          ? `Demo inbox · ${sent.previewCode}`
+          : sent
+            ? purpose === "recover"
+              ? "If this contact is registered, a code will arrive shortly. It expires in 10 minutes."
+              : `Check your ${channel === "phone" ? "messages" : "email"}. Your code expires in 10 minutes.`
+            : "Request a code to verify this contact."}
+      </p>
+      <label>
+        Verification code
+        <input
+          required
+          name="code"
+          inputMode="numeric"
+          pattern="[0-9]{6}"
+          autoComplete="one-time-code"
+          maxLength={6}
+          placeholder="6 digits"
+          value={code}
+          onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+        />
+      </label>
+    </div>
+  );
+}
+
 function SignIn() {
-  const { demo, shops, cart, message } = useApp(),
+  const { demo, localEmail, staging, domain, shops, cart, message } = useApp(),
     { run, busy } = useAction(),
     nav = useNavigate();
+  const [mfa, setMfa] = useState<{ enrollment?: Enrollment }>();
   const [register, toggle] = useState(false);
   const [recover, reset] = useState(false),
-    [regRole, setRegRole] = useState<"student" | "kitchen" | "owner" | "counter" | "admin">("student"),
-    [channel, setChannel] = useState<"phone" | "email">("phone"),
+    [regRole, setRegRole] = useState<
+      "student" | "kitchen" | "owner" | "counter" | "admin"
+    >("student"),
+    [selectedChannel, setChannel] = useState<"phone" | "email">("email"),
     [countryCode, setCountryCode] = useState("+91"),
     [phoneLocal, setPhoneLocal] = useState(""),
-    [captcha, setCaptcha] = useState<{ captchaId: string; svg: string } | null>(null),
-    [captchaCode, setCaptchaCode] = useState("");
+    [email, setEmail] = useState("");
+  const campusOnly = staging || (register && !demo && !localEmail);
+  const channel = campusOnly || localEmail ? "email" : selectedChannel;
+  const target =
+    channel === "email"
+      ? email.trim().toLowerCase()
+      : phoneLocal && countryCode + phoneLocal;
 
-  const loadCaptcha = () => {
-    api<{ captchaId: string; svg: string }>("/auth/captcha")
-      .then((c) => {
-        setCaptcha(c);
-        setCaptchaCode("");
-      })
-      .catch(() => {});
-  };
-
-  useEffect(() => {
-    if (register || recover) loadCaptcha();
-  }, [register, recover]);
   const enter = (method: string, body: unknown) =>
     run(async () => {
-      await api("/auth/" + method, body);
+      const result = await api<{
+        mfaRequired?: boolean;
+        enrollment?: Enrollment;
+      }>("/auth/" + method, body);
+      if (method === "login" && result?.mfaRequired) {
+        setMfa(result);
+        return;
+      }
+      setMfa(undefined);
       if (method === "recover") {
         reset(false);
-        
         message("Credentials updated. Sign in with your new password.");
         return;
       }
@@ -108,17 +189,12 @@ function SignIn() {
       enter("login", raw);
       return;
     }
-    const cleanDigits = phoneLocal.replace(/\D/g, "");
-    const e164Phone = cleanDigits ? `${countryCode}${cleanDigits}` : undefined;
-    const payload: Record<string, unknown> = {
+    enter(recover ? "recover" : "register", {
       ...raw,
       channel,
-      ...(captcha ? { captchaId: captcha.captchaId, captchaCode: captchaCode.toUpperCase() } : {}),
-      ...(e164Phone ? { phone: e164Phone } : {}),
+      [channel]: target,
       ...(register ? { role: regRole } : {}),
-    };
-    if (!payload.email) delete payload.email;
-    enter(recover ? "recover" : "register", payload);
+    });
   };
   return (
     <div className="wrap auth">
@@ -134,9 +210,9 @@ function SignIn() {
               type="button"
               className={"chip " + (!register && !recover ? "active" : "")}
               onClick={() => {
+                setMfa(undefined);
                 toggle(false);
                 reset(false);
-                
               }}
             >
               Sign In
@@ -145,9 +221,9 @@ function SignIn() {
               type="button"
               className={"chip " + (register && !recover ? "active" : "")}
               onClick={() => {
+                setMfa(undefined);
                 toggle(true);
                 reset(false);
-                
               }}
             >
               Register Account
@@ -160,14 +236,25 @@ function SignIn() {
                 ? "Join QLess."
                 : "Welcome back."}
           </h2>
-          <form key={String(recover) + register + regRole + channel} onSubmit={submit}>
-            {register && !recover && (
+          <form
+            key={String(recover) + register + regRole + channel}
+            onSubmit={submit}
+          >
+            {register && !recover && demo && (
               <div style={{ marginBottom: 16 }}>
-                <small style={{ marginBottom: 8, fontWeight: 700, color: "var(--ink)" }}>
+                <small
+                  style={{
+                    marginBottom: 8,
+                    fontWeight: 700,
+                    color: "var(--ink)",
+                  }}
+                >
                   Account Role
                 </small>
                 <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-                  {(["student", "kitchen", "owner", "counter", "admin"] as const).map((r) => (
+                  {(
+                    ["student", "kitchen", "owner", "counter", "admin"] as const
+                  ).map((r) => (
                     <button
                       key={r}
                       type="button"
@@ -184,44 +271,54 @@ function SignIn() {
 
             {!register && !recover ? (
               <label>
-                Email or Mobile Number (with country code)
+                {localEmail
+                  ? "Email address"
+                  : "Email or Mobile Number (with country code)"}
                 <input
                   required
                   type="text"
                   name="email"
-                  
-                  placeholder="you@campus.edu or +919876543210"
+                  onChange={() => setMfa(undefined)}
+                  placeholder={
+                    localEmail
+                      ? "you@example.com"
+                      : "you@campus.edu or +919876543210"
+                  }
                 />
               </label>
             ) : (
               <>
-                <div style={{ marginBottom: 16 }}>
-                  <small style={{ marginBottom: 8, fontWeight: 700, color: "var(--ink)" }}>
-                    Verify &amp; Send Code To
-                  </small>
-                  <div className="row" style={{ gap: 8 }}>
+                {localEmail ? (
+                  <p>
+                    Use an inbox you can access. QLess will email you a
+                    six-digit code.
+                  </p>
+                ) : staging ? (
+                  <p>Use a test inbox ending in @{domain}. Enter synthetic data only.</p>
+                ) : campusOnly ? (
+                  <p>Use your college email ending in @{domain}.</p>
+                ) : (
+                  <div className="row" style={{ gap: 8, marginBottom: 16 }}>
                     <button
                       type="button"
-                      onClick={() => {
-                        setChannel("phone");
-                        
-                      }}
-                      className={"chip " + (channel === "phone" ? "active" : "")}
+                      onClick={() => setChannel("email")}
+                      className={
+                        "chip " + (channel === "email" ? "active" : "")
+                      }
                     >
-                      Mobile Number
+                      Email address
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        setChannel("email");
-                        
-                      }}
-                      className={"chip " + (channel === "email" ? "active" : "")}
+                      onClick={() => setChannel("phone")}
+                      className={
+                        "chip " + (channel === "phone" ? "active" : "")
+                      }
                     >
-                      Email Address
+                      Mobile number
                     </button>
                   </div>
-                </div>
+                )}
 
                 {channel === "phone" ? (
                   <label>
@@ -231,7 +328,6 @@ function SignIn() {
                         value={countryCode}
                         onChange={(e) => {
                           setCountryCode(e.target.value);
-                          
                         }}
                         style={{ width: 125, flexShrink: 0 }}
                         aria-label="Country code"
@@ -250,7 +346,6 @@ function SignIn() {
                         value={phoneLocal}
                         onChange={(e) => {
                           setPhoneLocal(e.target.value.replace(/\D/g, ""));
-                          
                         }}
                         placeholder="9876543210"
                         style={{ marginTop: 0 }}
@@ -264,19 +359,11 @@ function SignIn() {
                       required
                       type="email"
                       name="email"
-                      
-                      placeholder="you@campus.edu"
-                    />
-                  </label>
-                )}
-
-                {register && channel === "phone" && (
-                  <label>
-                    Email Address (optional)
-                    <input
-                      type="email"
-                      name="email"
-                      placeholder="you@campus.edu (optional)"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder={
+                        campusOnly ? "you@" + domain : "you@campus.edu"
+                      }
                     />
                   </label>
                 )}
@@ -331,6 +418,9 @@ function SignIn() {
                 placeholder="At least 8 characters"
               />
             </label>
+            {mfa && !register && !recover && (
+              <Authenticator setup={mfa.enrollment} />
+            )}
             {(register || recover) && (
               <>
                 <label>
@@ -344,64 +434,31 @@ function SignIn() {
                     placeholder="4 digits"
                   />
                 </label>
-                <div style={{ marginBottom: 18 }}>
-                  <small style={{ marginBottom: 8, fontWeight: 700, color: "var(--ink)" }}>
-                    Security CAPTCHA
-                  </small>
-                  <div className="row" style={{ gap: 10, marginBottom: 10 }}>
-                    {captcha ? (
-                      <div
-                        style={{
-                          border: "1.5px solid #111111",
-                          borderRadius: 12,
-                          overflow: "hidden",
-                          lineHeight: 0,
-                        }}
-                        dangerouslySetInnerHTML={{ __html: captcha.svg }}
-                      />
-                    ) : (
-                      <span className="muted">Loading CAPTCHA…</span>
-                    )}
-                    <button
-                      type="button"
-                      className="chip"
-                      onClick={loadCaptcha}
-                      title="Refresh CAPTCHA"
-                    >
-                      ↻ Refresh
-                    </button>
-                  </div>
-                  <label style={{ marginBottom: 0 }}>
-                    Enter characters shown above
-                    <input
-                      required
-                      value={captchaCode}
-                      onChange={(e) => setCaptchaCode(e.target.value.toUpperCase())}
-                      pattern="[A-Za-z0-9]{6}"
-                      maxLength={6}
-                      placeholder="6-character CAPTCHA"
-                      autoComplete="off"
-                      style={{ textTransform: "uppercase", fontFamily: "var(--mono)" }}
-                    />
-                  </label>
-                </div>
+                <VerificationCode
+                  key={JSON.stringify([recover, regRole, channel, target])}
+                  purpose={recover ? "recover" : "register"}
+                  channel={channel}
+                  target={target}
+                />
               </>
             )}
             <button disabled={busy} className="btn">
               {recover
                 ? "Reset password and PIN"
                 : register
-                  ? `Create ${regRole} account`
-                  : "Sign in"}
+                  ? "Create account"
+                  : mfa
+                    ? "Verify and sign in"
+                    : "Sign in"}
               <ArrowRight />
             </button>
           </form>
           <button
             className="link"
             onClick={() => {
+              setMfa(undefined);
               toggle(!recover && !register);
               reset(false);
-              
             }}
           >
             {register || recover
@@ -410,7 +467,13 @@ function SignIn() {
           </button>
           {!recover && !register && (
             <div>
-              <button className="link" onClick={() => reset(true)}>
+              <button
+                className="link"
+                onClick={() => {
+                  setMfa(undefined);
+                  reset(true);
+                }}
+              >
                 Forgot password or PIN?
               </button>
             </div>
@@ -455,6 +518,10 @@ function Profile() {
       <h3>{user.email}</h3>
       {user.registerNo && <p>Register no · {user.registerNo}</p>}
       <p>Main campus · {user.role}</p>
+      <Link className="role" to="/security">
+        Security &amp; authenticator
+      </Link>
+      <Invitations />
       {user.shops.map((s) => (
         <Link className="role" key={s._id} to={"/staff/" + s._id}>
           {s.name} · {s.role} <ArrowRight />
@@ -474,8 +541,8 @@ function Profile() {
           }}
         >
           <p>
-            Campus administration reviews the request. After approval, open your
-            shop to configure hours, menu and capacity.
+            After campus approval, accept the owner invitation in your profile
+            to set up the shop.
           </p>
           <label>
             Shop name
@@ -501,6 +568,8 @@ function App() {
   const { data: settings } = useData<{
     gateway: string;
     demo: boolean;
+    localEmail: boolean;
+    staging: boolean;
     domain: string;
   }>("/health");
   const { data: session, isPending } = useData<Person | null>("/session");
@@ -677,6 +746,8 @@ function App() {
         online,
         simulator: settings?.gateway === "simulator",
         demo: !!settings?.demo,
+        localEmail: !!settings?.localEmail,
+        staging: !!settings?.staging,
         domain: settings?.domain ?? "campus.test",
         logout,
         message,
@@ -687,9 +758,7 @@ function App() {
           {msg} ×
         </button>
       )}
-      {!online && (
-        <div className="offline">Reconnecting to the kitchen…</div>
-      )}
+      {!online && <div className="offline">Reconnecting to the kitchen…</div>}
       <Routes>
         <Route
           path="/"

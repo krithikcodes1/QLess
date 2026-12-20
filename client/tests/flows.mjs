@@ -1,6 +1,9 @@
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await chromium.launch({
+  channel: process.env.QLESS_BROWSER === "chromium" ? undefined : "chrome",
+  headless: true,
+});
 const base = process.env.TEST_ORIGIN || "http://localhost:5173";
 const errors = [];
 async function page(width = 1280) {
@@ -55,6 +58,13 @@ try {
     .fill((await inbox.innerText()).slice(-6));
   await btn(signup, "Create account");
   await signup.waitForURL("**/home");
+  await signup.goto(base + "/security");
+  await signup.getByText("Request account deletion", { exact: true }).click();
+  await signup.locator("details input[name=password]").fill("signup-test");
+  await btn(signup, "Send deletion request");
+  await see(signup, "Waiting for review");
+  await btn(signup, "Withdraw request");
+  await see(signup, "Request withdrawn");
   await signup.close();
   const p = await page(390);
   await login(p, "Student");

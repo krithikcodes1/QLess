@@ -590,6 +590,7 @@ export function Admin() {
       })}
       <details>
         <summary>Onboard a shop</summary>
+        <p>The shop opens after the invited owner accepts in Profile.</p>
         <form
           className="narrow"
           onSubmit={(e) => {
@@ -606,7 +607,7 @@ export function Admin() {
                 ),
               );
               await cache.invalidateQueries();
-              message("Shop added");
+              message("Owner invitation sent. Manage it in Profile.");
             });
           }}
         >
@@ -633,7 +634,7 @@ export function Admin() {
             </label>
           ))}
           <button className="btn" disabled={busy}>
-            Add shop
+            Invite owner
           </button>
         </form>
       </details>

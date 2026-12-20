@@ -1,7 +1,9 @@
-import { dishes, outlets } from "@qless/shared";
+import { outlets } from "@qless/shared";
+import { sampleShop } from "./sample-catalog.ts";
 import "dotenv/config";
 import mongoose from "mongoose";
 import { randomBytes, randomUUID } from "node:crypto";
+import { bindDatabase } from "./environment.ts";
 import { connect, db } from "./db.ts";
 import { createUser } from "./auth.ts";
 import { pathToFileURL } from "node:url";
@@ -48,63 +50,31 @@ export async function seed(domain: string) {
     at: Date.now(),
     kind: "online",
   });
-  for (const [index, { code, name, capacity, foods }] of outlets.entries()) {
+  for (const [index, outlet] of outlets.entries()) {
     const owner = index === 0 ? "owner" : "owner" + (index + 1);
-    const shopId = randomUUID();
-    await d.shops.insertOne({
-      _id: shopId,
-      name,
-      code,
-      ownerId: accounts[owner],
-      kitchen: code === "CB" ? [accounts.kitchen] : [],
-      openMinute: 0,
-      closeMinute: 1440,
-      staffCount: 5,
-      ordersPerSlot: capacity / 5,
-      averageBasketWeight: 5,
-      minThroughput: 10,
-      maxThroughput: 100,
-      throughput: capacity,
-      learningSince: Date.now(),
-      paused: false,
-      revision: 0,
-      reductions: {},
-      boosts: {},
-    });
-    await d.menu.insertMany(
-      foods.map((n, i) => {
-        const [name, category, , price, prepWeight] = dishes[n];
-        return {
-          _id: randomUUID(),
-          shopId,
-          name,
-          category,
-          pricePaise: (price + (i > 1 ? index * 5 : 0)) * 100,
-          prepWeight,
-          available: !(index === 1 && i === 3),
-        };
-      }),
+    const { shop, menu } = sampleShop(
+      index,
+      accounts[owner],
+      outlet.code === "CB" ? [accounts.kitchen] : [],
     );
+    await d.shops.insertOne(shop);
+    await d.menu.insertMany(menu);
   }
-  console.log(
-    "Demo accounts:",
-    Object.keys(accounts).join(", "),
-    "at @" + domain,
-    "password:",
-    password,
-    "PIN:",
-    pin,
-  );
+  console.log("Demo accounts ready. Use the demo role buttons to sign in.");
 }
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  if (process.env.NODE_ENV === "production" || !process.env.MONGODB_URI)
-    throw Error("Use an empty development replica set");
-  await connect(process.env.MONGODB_URI);
+  if (
+    process.env.NODE_ENV === "production" ||
+    !process.env.DEMO_MONGODB_URI ||
+    ["staging", "live"].includes(process.env.QLESS_ENV ?? "")
+  )
+    throw Error("Use an empty demo replica set with DEMO_MONGODB_URI");
   try {
-    await seed(process.env.COLLEGE_DOMAIN ?? "campus.test");
+    await connect(process.env.DEMO_MONGODB_URI, () => bindDatabase("demo"));
+    await seed("campus.test");
   } finally {
     await mongoose.disconnect();
   }

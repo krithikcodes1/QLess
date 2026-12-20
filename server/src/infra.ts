@@ -1,6 +1,10 @@
 import { db } from "./db.ts";
 
 const REDACTED_KEYS = new Set([
+  "code",
+  "previewcode",
+  "currentotp",
+  "mfacode",
   "password",
   "passwordhash",
   "pin",
@@ -9,10 +13,50 @@ const REDACTED_KEYS = new Set([
   "pickupsecret",
   "secret",
   "mfasecret",
+  "mfaencryptionkey",
+  "mfakey",
+  "pendingmfa",
   "authorization",
   "cookie",
   "token",
-  "jwt_secret",
+  "jwtsecret",
+  "otp",
+  "qr",
+  "email",
+  "useremail",
+  "recipientemail",
+  "owneremail",
+  "studentqr",
+  "resendapikey",
+  "gmailapppassword",
+  "mailrelaytoken",
+  "smsrelaytoken",
+  "xtrackingkey",
+  "xforwardedfor",
+  "xqlesssignature",
+  "xrazorpaysignature",
+  "phone",
+  "contact",
+  "registerno",
+  "identifier",
+  "deliveredto",
+  "target",
+  "ip",
+  "ipaddress",
+  "device",
+  "useragent",
+  "subject",
+  "description",
+  "resolution",
+  "outcome",
+  "body",
+  "raw",
+  "apikey",
+  "trackingkey",
+  "setcookie",
+  "signature",
+  "accesstoken",
+  "refreshtoken",
 ]);
 
 export function redactSensitive(value: unknown): unknown {
@@ -21,7 +65,7 @@ export function redactSensitive(value: unknown): unknown {
   if (typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (REDACTED_KEYS.has(k.toLowerCase())) {
+      if (REDACTED_KEYS.has(k.toLowerCase().replace(/[-_]/g, ""))) {
         out[k] = "[REDACTED]";
       } else {
         out[k] = redactSensitive(v);

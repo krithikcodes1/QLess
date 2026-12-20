@@ -1,3 +1,10 @@
+import {
+  beginEnrollment,
+  confirmEnrollment,
+  consumeAuthenticator,
+  enrolled,
+} from "./mfa.ts";
+import type { Mailer } from "./email.ts";
 import { randomUUID, createHmac, timingSafeEqual } from "node:crypto";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
@@ -8,11 +15,15 @@ import { db, ensure, type User } from "./db.ts";
 
 export type Config = {
   secret: string;
+  mfaKey?: Buffer;
+  staging?: boolean;
   domain: string;
   origin: string;
   secure: boolean;
   simulator: boolean;
   demo?: boolean;
+  localEmail?: boolean;
+  mailer?: Mailer;
   relay?: { url: string; token: string };
 };
 export const sign = (cfg: Config, value: string) =>
@@ -23,7 +34,10 @@ export function matches(a: string, b: string) {
     timingSafeEqual(Buffer.from(a), Buffer.from(b))
   );
 }
-export function isAllowedOrigin(origin: string | undefined, cfg: Config): boolean {
+export function isAllowedOrigin(
+  origin: string | undefined,
+  cfg: Config,
+): boolean {
   if (!origin || origin === cfg.origin) return true;
   if (!cfg.secure) {
     try {
@@ -86,14 +100,19 @@ export async function authenticate(header: string | undefined, cfg: Config) {
   if (typeof payload === "string" || !payload.sub) return null;
   const u = await db().users.findOne({ _id: payload.sub });
   if (!u || u.active === false || (u.version ?? 0) !== payload.v) return null;
+  if (
+    !cfg.demo &&
+    (u.mfaEnabled || u.role === "admin" || u.role === "superadmin") &&
+    (!enrolled(u) || payload.mfa !== true)
+  )
+    return null;
+  if (!cfg.demo && typeof payload.sid !== "string") return null;
   if (typeof payload.sid === "string") {
     const sess = await db().sessions.findOne({ _id: payload.sid });
-    if (sess?.revoked) return null;
-    if (sess) {
-      await db()
-        .sessions.updateOne({ _id: sess._id }, { $set: { lastSeen: Date.now() } })
-        .catch(() => {});
-    }
+    if (!sess || sess.revoked || sess.userId !== u._id) return null;
+    await db()
+      .sessions.updateOne({ _id: sess._id }, { $set: { lastSeen: Date.now() } })
+      .catch(() => {});
   }
   return u;
 }
@@ -103,7 +122,7 @@ export async function current(req: Request, cfg: Config, role?: User["role"]) {
   ensure(!role || user.role === role, "FORBIDDEN", 403);
   return user;
 }
-export function staff(shop: Shop & { tenantId?: string }, user: User, ownerOnly = false) {
+export function staff(shop: Shop, user: User, ownerOnly = false) {
   ensure(
     user.role !== "superadmin" &&
       tenantOf(user) === (shop.tenantId || "main") &&
@@ -114,14 +133,25 @@ export function staff(shop: Shop & { tenantId?: string }, user: User, ownerOnly 
     403,
   );
 }
-export function cookie(cfg: Config, user?: User, sessionId?: string) {
+export const SESSION_SECONDS = 8 * 60 * 60;
+export function cookie(
+  cfg: Config,
+  user?: User,
+  sessionId?: string,
+  mfa = false,
+) {
   return serialize(
     "qless",
     user
       ? jwt.sign(
-          { sub: user._id, v: user.version ?? 0, ...(sessionId ? { sid: sessionId } : {}) },
+          {
+            sub: user._id,
+            mfa,
+            v: user.version ?? 0,
+            ...(sessionId ? { sid: sessionId } : {}),
+          },
           cfg.secret,
-          { expiresIn: "8h" },
+          { expiresIn: SESSION_SECONDS },
         )
       : "",
     {
@@ -129,7 +159,7 @@ export function cookie(cfg: Config, user?: User, sessionId?: string) {
       httpOnly: true,
       sameSite: "lax",
       path: "/",
-      maxAge: user ? 28800 : 0,
+      maxAge: user ? SESSION_SECONDS : 0,
     },
   );
 }
@@ -144,7 +174,10 @@ export function profile(u: User) {
     ...(u.registerNo ? { registerNo: u.registerNo } : {}),
   };
 }
-export async function createSessionRecord(user: User, req: Request): Promise<string> {
+export async function createSessionRecord(
+  user: User,
+  req: Request,
+): Promise<string> {
   const sid = randomUUID();
   await db().sessions.insertOne({
     _id: sid,
@@ -158,38 +191,49 @@ export async function createSessionRecord(user: User, req: Request): Promise<str
   });
   return sid;
 }
-export function generateMfaOtp(secret: string, windowStep = Math.floor(Date.now() / 30000)): string {
-  const digest = createHmac("sha1", secret).update(String(windowStep)).digest();
-  const offset = digest[digest.length - 1] & 0xf;
-  const code =
-    ((digest[offset] & 0x7f) << 24) |
-    ((digest[offset + 1] & 0xff) << 16) |
-    ((digest[offset + 2] & 0xff) << 8) |
-    (digest[offset + 3] & 0xff);
-  return String(code % 1000000).padStart(6, "0");
-}
-export function verifyMfaOtp(secret: string, code: string): boolean {
-  const step = Math.floor(Date.now() / 30000);
-  return [step - 1, step, step + 1].some((w) => matches(generateMfaOtp(secret, w), code));
-}
 export async function loginUser(req: Request, res: Response, cfg: Config) {
-  const rawIdentifier = String(req.body?.email || req.body?.identifier || "").trim();
+  const rawIdentifier = String(
+    req.body?.email || req.body?.identifier || "",
+  ).trim();
   const isPhone = /^\+\d{7,15}$/.test(rawIdentifier);
-  const password = z.string().min(8).max(72).parse(req.body?.password);
-  const user = isPhone
+  const password = login.shape.password.parse(req.body?.password);
+  let user = isPhone
     ? await db().users.findOne({ phone: rawIdentifier })
     : await db().users.findOne({ email: rawIdentifier.toLowerCase() });
   ensure(
-    user && user.active !== false && (await bcrypt.compare(password, user.passwordHash)),
+    user &&
+      user.active !== false &&
+      (await bcrypt.compare(password, user.passwordHash)),
     "BAD_CREDENTIALS",
     401,
   );
-  if (user.mfaEnabled && user.mfaSecret) {
-    const mfaCode = typeof req.body?.mfaCode === "string" ? req.body.mfaCode.trim() : "";
-    ensure(mfaCode && verifyMfaOtp(user.mfaSecret, mfaCode), "MFA_REQUIRED", 401);
+  const code =
+    typeof req.body?.mfaCode === "string" ? req.body.mfaCode.trim() : "";
+  const required =
+    !cfg.demo && (user.role === "admin" || user.role === "superadmin");
+  let verified = false;
+  if (user.mfaEnabled) {
+    ensure(enrolled(user), "MFA_REENROLLMENT_REQUIRED", 403);
+    if (!code) {
+      res.status(202).json({ mfaRequired: true });
+      return;
+    }
+    await consumeAuthenticator(user, code, cfg.mfaKey);
+    verified = true;
+  } else if (required) {
+    if (!code) {
+      res
+        .status(202)
+        .json({ mfaRequired: true, enrollment: await beginEnrollment(user, cfg.mfaKey) });
+      return;
+    }
+    user = await confirmEnrollment(user, code, cfg.mfaKey);
+    verified = true;
   }
   const sid = await createSessionRecord(user, req);
-  res.setHeader("Set-Cookie", cookie(cfg, user, sid)).json(profile(user));
+  res
+    .setHeader("Set-Cookie", cookie(cfg, user, sid, verified))
+    .json(profile(user));
 }
 export async function checkPin(u: User, pin: string) {
   ensure(u.lockedUntil <= Date.now(), "PIN_LOCKED", 429);

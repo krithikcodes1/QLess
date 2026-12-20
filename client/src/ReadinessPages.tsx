@@ -1,3 +1,5 @@
+import { DeletionPanel, DeletionQueue } from "./Privacy";
+import { Authenticator, type Enrollment } from "./Access";
 import { useState, useEffect, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -427,10 +429,22 @@ export function LegalPage() {
       <section>
         <h3>1. Privacy Notice &amp; Data Minimisation</h3>
         <p>
-          QLess collects only the minimum information required to operate campus
-          pre-ordering: your college email, hashed password/PIN, order history,
-          and session metadata. Pickup secrets and ordering PINs are never
-          logged in plaintext or displayed on public token boards.
+          QLess stores account contact details, registration numbers, password
+          and PIN hashes, and authenticator settings. Session records include
+          your device and IP address. Sessions last eight hours and expired
+          records are cleared during hourly maintenance.
+        </p>
+        <p>
+          Shop staff use order details to prepare food. Public boards show
+          only shop names and ready tokens. Campus administrators can review
+          accounts, transactions and support requests. Keep passwords, PINs
+          and verification codes out of tickets.
+        </p>
+        <p>
+          Account, order, payment and support records have no automatic expiry.
+          You can <Link to="/security">request deletion in Security</Link> and
+          withdraw before review starts. Your campus may retain records for
+          unresolved refunds, financial reconciliation or audit.
         </p>
       </section>
       <section>
@@ -459,8 +473,7 @@ export function SecurityPage() {
   const { user, message } = useApp();
   const { run, busy } = useAction();
   const { data: sessions, refetch } = useData<SessionInfo[]>("/auth/sessions");
-  const [mfaSetup, setMfaSetup] = useState<{ secret: string; currentOtp: string } | null>(null);
-  const [mfaCode, setMfaCode] = useState("");
+  const [mfaSetup, setMfaSetup] = useState<Enrollment>();
 
   if (!user) {
     return (
@@ -480,19 +493,16 @@ export function SecurityPage() {
       refetch();
     });
 
-  const startMfa = () =>
-    run(async () => {
-      const res = await api<{ secret: string; currentOtp: string }>("/auth/mfa/setup", {});
-      setMfaSetup(res);
-      setMfaCode(res.currentOtp);
-    });
-
-  const confirmMfa = (e: FormEvent) => {
+  const submitMfa = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    const fields = new FormData(e.currentTarget);
     run(async () => {
-      await api("/auth/mfa/verify", { code: mfaCode });
-      setMfaSetup(null);
-      message("Two-factor authentication enabled.");
+      if (!mfaSetup) {
+        setMfaSetup(await api<Enrollment>("/auth/mfa/setup", {password:fields.get("password")}));
+        return;
+      }
+      await api("/auth/mfa/verify", {code:fields.get("mfaCode")});
+      window.location.replace("/profile");
     });
   };
 
@@ -536,39 +546,20 @@ export function SecurityPage() {
         <h2 className="row">
           <KeyRound size={20} /> Multi-Factor Authentication (MFA)
         </h2>
-        <p className="muted">
-          Recommended for campus administrators and shop owners.
-        </p>
-        {!mfaSetup ? (
-          <button className="btn" disabled={busy} onClick={startMfa}>
-            Configure Authenticator MFA
-          </button>
-        ) : (
-          <form onSubmit={confirmMfa} className="stack">
-            <p>
-              <strong>Secret:</strong> <code>{mfaSetup.secret}</code>
-            </p>
-            <p>
-              <small className="muted">
-                Current 6-digit verification code: <code>{mfaSetup.currentOtp}</code>
-              </small>
-            </p>
-            <label>
-              Enter 6-digit code
-              <input
-                required
-                pattern="\d{6}"
-                maxLength={6}
-                value={mfaCode}
-                onChange={(e) => setMfaCode(e.target.value)}
-              />
-            </label>
+        {user.mfaEnabled ? <p>Authenticator enabled. Use a fresh six-digit code each time you sign in.</p> : (
+          <form key={mfaSetup ? "verify" : "setup"} onSubmit={submitMfa} className="stack">
+            <p>Required for administrators. Enabling this signs out your other devices.</p>
+            {mfaSetup ? <Authenticator setup={mfaSetup} /> :
+              <label>Confirm password
+                <input required name="password" type="password" autoComplete="current-password" />
+              </label>}
             <button className="btn" disabled={busy}>
-              Verify &amp; Enable MFA
+              {mfaSetup ? "Verify and enable MFA" : "Set up authenticator"}
             </button>
           </form>
         )}
       </div>
+      <DeletionPanel />
     </div>
   );
 }
@@ -710,6 +701,7 @@ export function AdminGovernancePanel() {
         </div>
       </details>
 
+      <DeletionQueue />
       <details>
         <summary>Support Tickets ({tickets?.length ?? 0})</summary>
         {!tickets?.length ? (

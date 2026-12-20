@@ -1,7 +1,9 @@
+import { generateMfaOtp } from "../src/mfa.ts";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import request from "supertest";
 import mongoose from "mongoose";
-import { MongoMemoryReplSet } from "mongodb-memory-server-core";
+import { testReplica } from "./replica.ts";
+import type { MongoMemoryReplSet } from "mongodb-memory-server-core";
 import { createApp } from "../src/app.ts";
 import { connect, db } from "../src/db.ts";
 import { seed } from "../src/seed.ts";
@@ -26,7 +28,7 @@ describe("Production Readiness Gaps Verification", () => {
   let tenantBUserAgent: ReturnType<typeof request.agent>;
 
   beforeAll(async () => {
-    repl = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+    repl = await testReplica();
     await connect(repl.getUri());
     await seed(cfg.domain);
     const created = createApp(cfg);
@@ -66,7 +68,7 @@ describe("Production Readiness Gaps Verification", () => {
 
   afterAll(async () => {
     await mongoose.disconnect();
-    await repl.stop();
+    await repl?.stop();
   });
 
   it("redacts sensitive credentials from structured logs", () => {
@@ -76,7 +78,7 @@ describe("Production Readiness Gaps Verification", () => {
       password: "Password123!",
       nested: { pickupSecret: "abc", pickupCode: "xyz", ok: 42 },
     }) as any;
-    expect(cleaned.email).toBe("a@campus.test");
+    expect(cleaned.email).toBe("[REDACTED]");
     expect(cleaned.pin).toBe("[REDACTED]");
     expect(cleaned.password).toBe("[REDACTED]");
     expect(cleaned.nested.pickupSecret).toBe("[REDACTED]");
@@ -170,23 +172,26 @@ describe("Production Readiness Gaps Verification", () => {
 
     const mainShops = await studentAgent.get("/api/tenant/shops").expect(200);
     expect(mainShops.body.length).toBeGreaterThan(0);
+    expect(mainShops.body[0]).not.toHaveProperty("ownerId");
+    expect(mainShops.body[0]).not.toHaveProperty("kitchen");
 
     const northShops = await tenantBUserAgent.get("/api/tenant/shops").expect(200);
     expect(northShops.body.length).toBe(0);
   });
 
   it("supports session revocation, MFA setup, and staff offboarding", async () => {
-    // Setup and verify MFA for student
-    const mfaRes = await studentAgent
-      .post("/api/auth/mfa/setup")
-      .set("Content-Type", "application/json")
-      .send({})
-      .expect(200);
-    await studentAgent
-      .post("/api/auth/mfa/verify")
-      .set("Content-Type", "application/json")
-      .send({ code: mfaRes.body.currentOtp })
-      .expect(200);
+    const credentials = {email:"enroll@campus.test",password:"Password123!"};
+    await createUser({...credentials,pin:"1234"});
+    const account = request.agent(app);
+    await account.post("/api/auth/login").send(credentials).expect(200);
+    const mfaRes = await account.post("/api/auth/mfa/setup")
+      .send({password:credentials.password}).expect(200);
+    expect(mfaRes.body.currentOtp).toBeUndefined();
+    const code = generateMfaOtp(mfaRes.body.secret);
+    await account.post("/api/auth/mfa/verify").send({code}).expect(200);
+    await account.post("/api/auth/mfa/setup").send({password:credentials.password}).expect(409);
+    await request(app).post("/api/auth/login").send(credentials).expect(202);
+    await request(app).post("/api/auth/login").send({...credentials,mfaCode:code}).expect(401);
 
     // Cross-tenant admin cannot deactivate a user in north-campus
     const bob = await db().users.findOne({ email: "bob@north.edu" });
@@ -236,6 +241,12 @@ describe("Production Readiness Gaps Verification", () => {
       .set("Content-Type", "application/json")
       .send({ status: "resolved", resolution: "Refund confirmed" })
       .expect(200);
+
+    expect(ticket.body).not.toHaveProperty("userEmail");
+    await db().tickets.updateOne({ _id: ticket.body._id }, { $set: { userEmail: "legacy@campus.test" } });
+    const list = await adminAgent.get("/api/support/tickets").expect(200);
+    expect(list.body[0]).not.toHaveProperty("userEmail");
+    expect((await tenantBUserAgent.get("/api/support/tickets")).body).toEqual([]);
 
     const shop = await db().shops.findOne({});
     const cal = await adminAgent.get(`/api/shops/${shop!._id}/calibration`).expect(200);
