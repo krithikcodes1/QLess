@@ -46,8 +46,8 @@ try {
   const signup = await page(360);
   await signup.goto(base + "/signin");
   await btn(signup, "New student? Create account");
-  await signup.locator("input[name=email]").fill("newstudent@gmail.com");
-  await signup.locator("input[name=registerNo]").fill("2025506094");
+  await signup.locator("input[name=email]").fill("newstudent@example.test");
+  await signup.locator("input[name=registerNo]").fill("TEST2026001");
   await signup.locator("input[name=password]").fill("signup-test");
   await signup.locator("input[name=pin]").fill("0962");
   await btn(signup, "Send verification code");
@@ -199,13 +199,15 @@ try {
       console.log("Counter deposit and cash discrepancy OK");
     }
   }
-  await v.goto(base + "/#demo");
-  await v.locator("#demo select").selectOption("2");
-  await v.locator("#demo .choice").last().click();
-  await btn(v, "Generate demo token");
-  await see(v, "SS-042");
-  await see(v, "Preparing");
-  console.log("Landing simulation OK");
+  await v.goto(base + "/");
+  await v.getByRole("heading", { name: /Skip the queue/ }).waitFor();
+  await v.getByText(/KITCHENS LIVE NOW/).waitFor();
+  await v.getByText(/^LIVE · (CB-042|CC-019|SS-108)$/).waitFor();
+  await v.getByText(/^(Accepted|Cooking|Ready Now|QR Scanned ✓)$/).waitFor();
+  await v.getByRole("link", { name: "Continue as guest" }).click();
+  await v.waitForURL("**/shops");
+  await see(v, "Campus Bites");
+  console.log("Welcome page, pickup preview and guest access OK");
   await v.goto(base + "/rush");
   await btn(v, "Play");
   await btn(v, "Pause");

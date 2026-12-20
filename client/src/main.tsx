@@ -379,7 +379,7 @@ function SignIn() {
                   minLength={4}
                   maxLength={24}
                   pattern={"[A-Za-z0-9\\-]{4,24}"}
-                  placeholder="e.g. 2025506094"
+                  placeholder="e.g. TEST2026001"
                   title="4 to 24 letters, numbers, or hyphens"
                 />
               </label>

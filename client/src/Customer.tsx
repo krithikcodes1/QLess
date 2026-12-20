@@ -728,7 +728,7 @@ export function Checkout({
               Register no or student email
               <input
                 name="studentId"
-                placeholder="e.g. 2025506094 or email"
+                placeholder="e.g. TEST2026001 or email"
                 value={email}
                 onChange={(e) => address(e.target.value)}
               />

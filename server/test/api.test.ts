@@ -110,8 +110,8 @@ afterAll(async () => {
 });
 test("demo email sign-up with unique registerNo, login, protected queue and PIN cooldown", async () => {
   const data = {
-    email: "new@gmail.com",
-    registerNo: "2025506094",
+    email: "new@example.test",
+    registerNo: "TEST2026001",
     ...credentials,
   };
   await api
@@ -133,7 +133,7 @@ test("demo email sign-up with unique registerNo, login, protected queue and PIN 
     .post("/api/auth/register")
     .send({ ...data, code })
     .expect(201);
-  expect(reg.body.registerNo).toBe("2025506094");
+  expect(reg.body.registerNo).toBe("TEST2026001");
   await api
     .post("/api/auth/register")
     .send({ ...data, code })
@@ -141,14 +141,14 @@ test("demo email sign-up with unique registerNo, login, protected queue and PIN 
   const dupCode = (
     await api
       .post("/api/auth/challenge")
-      .send({ email: "other@yahoo.com", purpose: "register" })
+      .send({ email: "other@example.test", purpose: "register" })
       .expect(200)
   ).body.previewCode;
   await api
     .post("/api/auth/register")
     .send({
-      email: "other@yahoo.com",
-      registerNo: "2025506094",
+      email: "other@example.test",
+      registerNo: "TEST2026001",
       ...credentials,
       code: dupCode,
     })

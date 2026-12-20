@@ -59,3 +59,7 @@ For the baseline, record the outlet, observation window, arrival time, payment c
 ## Documentation consulted
 
 Context7 supplied [npm ci](https://github.com/npm/cli/blob/v11.21.1/docs/lib/content/commands/npm-ci.md), [Playwright browser setup](https://github.com/microsoft/playwright/blob/main/docs/src/browsers.md), [Playwright CI](https://github.com/microsoft/playwright/blob/main/docs/src/ci.md) and [Node.js authenticated encryption](https://github.com/nodejs/node/blob/v24.22.2/doc/api/crypto.md). It served npm 11.21.1 for 11.20.0, Node 24.22.2 for the target 24 line and current Playwright sources for 1.66.1. See also the OWASP guidance on [storage](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html) and [factor recovery](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html).
+
+## Browser coverage update
+
+The first GitHub run reached the guest, kitchen and counter checks, then looked for a shop selector from the retired landing page. The browser test now opens the current welcome page, checks the kitchen count and sample pickup status, and follows **Continue as guest** into the shop list. The separate rush simulation and offline checks remain in the workflow. Registration examples use synthetic identifiers.
