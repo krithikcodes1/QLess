@@ -65,3 +65,5 @@ Context7 supplied [npm ci](https://github.com/npm/cli/blob/v11.21.1/docs/lib/con
 The first GitHub run reached the guest, kitchen and counter checks, then looked for a shop selector from the retired landing page. The browser test now opens the current welcome page, checks the kitchen count and sample pickup status, and follows **Continue as guest** into the shop list. The separate rush simulation and offline checks remain in the workflow. Registration examples use synthetic identifiers.
 
 A fresh runner also exposed a download lock conflict when several tests started MongoDB at once. The workflow now resolves the test binary once before starting parallel workers. This keeps isolated databases and all test cases. Context7 reference for the installed major version is [MongoBinary.getPath](https://github.com/typegoose/mongodb-memory-server/blob/v12.0.0/docs/api/classes/mongo-binary.md).
+
+The welcome headline uses two or three lines depending on the available width. The visual check verifies the full heading, line count, heading width and page width at six viewport sizes. The welcome navigation and pickup preview rows can wrap on small phones.

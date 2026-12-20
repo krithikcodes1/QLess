@@ -1605,3 +1605,17 @@ dialog {
 .track-runner {
   animation: trackGlide 2.6s linear infinite;
 }
+
+@media (max-width: 480px) {
+  .welcome-page .nav,
+  .welcome-page .panel > .row,
+  .welcome-page .oven-card > .row {
+    flex-wrap: wrap;
+  }
+  .welcome-page .nav {
+    padding-block: 8px;
+  }
+  .welcome-page .nav > .row {
+    margin-left: auto;
+  }
+}

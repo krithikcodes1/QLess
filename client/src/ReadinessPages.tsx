@@ -80,7 +80,7 @@ export function WelcomePage() {
   const secsLeft = 45 - (tick % 45);
 
   return (
-    <div style={{ minHeight: "100vh", background: "#FF3D14", color: "#111111" }}>
+    <div className="welcome-page" style={{ minHeight: "100vh", background: "#FF3D14", color: "#111111" }}>
       <header style={{ background: "#EFE9DD", borderBottom: "2px solid #111111" }}>
         <div className="wrap nav">
           <Logo />

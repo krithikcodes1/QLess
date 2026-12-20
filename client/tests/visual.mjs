@@ -23,16 +23,22 @@ try {
     await p.setViewportSize({ width, height });
     await p.evaluate(() => document.fonts.ready);
     await p.locator("h1").waitFor();
-    const dimensions = await p.evaluate(() => ({
+    const dimensions = await p.locator("h1").evaluate((heading) => ({
       w: document.documentElement.scrollWidth,
       lines: Math.round(
-        document.querySelector("h1").clientHeight /
-          parseFloat(getComputedStyle(document.querySelector("h1")).lineHeight),
+        heading.clientHeight / parseFloat(getComputedStyle(heading).lineHeight),
       ),
+      fits: heading.scrollWidth <= heading.clientWidth,
+      text: heading.innerText.replace(/\s+/g, " ").trim(),
     }));
     console.log(width, dimensions);
     assert.equal(dimensions.w, width);
-    assert.equal(dimensions.lines, 3);
+    assert.equal(dimensions.text, "SKIP THE QUEUE. KEEP YOUR BREAK.");
+    assert.ok(dimensions.fits, `Heading overflows at ${width}px`);
+    assert.ok(
+      [2, 3].includes(dimensions.lines),
+      `Unexpected heading layout at ${width}px`,
+    );
     await p.screenshot({ path: "/tmp/ql" + width + ".png" });
   }
 } finally {
