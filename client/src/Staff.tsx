@@ -5,6 +5,7 @@ import { AdminGovernancePanel } from "./ReadinessPages";
 import { Adjust, Close } from "./Adjust";
 import { useState, lazy, Suspense } from "react";
 import { Link, useParams, Navigate } from "react-router-dom";
+import { CameraOff, KeyRound, QrCode } from "lucide-react";
 import type { MenuItem, Order, Shop } from "@qless/shared";
 import {
   api,
@@ -29,25 +30,112 @@ const scanConstraints: MediaTrackConstraints = {
   width: { ideal: 1280 },
   height: { ideal: 720 },
 };
-function Scan({ read }: { read: (text: string) => void }) {
+export function Scan({
+  read,
+  orders,
+  onCollect,
+}: {
+  read: (text: string) => void;
+  orders?: Order[];
+  onCollect?: (order: Order, pickupCode: string) => void;
+}) {
   const [camera, on] = useState(false),
-    [code, set] = useState(""),
+    [cameraError, setCameraError] = useState<string | null>(null),
+    [tokenOrQr, setTokenOrQr] = useState(""),
+    [pickupCode, setPickupCode] = useState(""),
+    [manualError, setManualError] = useState<string | null>(null),
     { message } = useApp();
+
+  function handleCameraError(err: unknown) {
+    on(false);
+    const e = err as { name?: string; message?: string } | undefined;
+    const isDenied =
+      e?.name === "NotAllowedError" ||
+      e?.name === "PermissionDeniedError" ||
+      /denied|permission/i.test(e?.message ?? "");
+    const msg = isDenied
+      ? "Camera permission denied. Allow camera access in browser settings or enter the pickup code manually below."
+      : "Camera unavailable. Use manual pickup code entry below.";
+    setCameraError(msg);
+    message(msg);
+  }
+
+  function handleManualSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setManualError(null);
+    const raw = tokenOrQr.trim();
+    if (!raw) {
+      setManualError("Enter an order token or paste QR contents.");
+      return;
+    }
+    if (raw.startsWith("{")) {
+      read(raw);
+      setTokenOrQr("");
+      setPickupCode("");
+      return;
+    }
+    const code = pickupCode.trim();
+    if (!code) {
+      setManualError("Enter the student's pickup code or paste full QR contents.");
+      return;
+    }
+    if (orders && onCollect) {
+      const match = orders.find(
+        (o) =>
+          o.status === "READY" &&
+          (o.token.toUpperCase() === raw.toUpperCase() || o._id === raw),
+      );
+      if (!match) {
+        const msg = "No matching ready order for that token.";
+        setManualError(msg);
+        message(msg);
+        return;
+      }
+      onCollect(match, code);
+      setTokenOrQr("");
+      setPickupCode("");
+      return;
+    }
+    read(JSON.stringify({ id: raw, pickupCode: code }));
+    setTokenOrQr("");
+    setPickupCode("");
+  }
+
   return (
-    <div className="panel narrow">
-      <button className="btn dark" onClick={() => on(!camera)}>
+    <div className="panel narrow" data-testid="pickup-scanner">
+      <button
+        type="button"
+        className="btn dark row"
+        style={{ gap: 8 }}
+        data-testid="toggle-camera-button"
+        onClick={() => {
+          setCameraError(null);
+          on(!camera);
+        }}
+      >
+        <QrCode size={17} aria-hidden="true" />
         {camera ? "Close camera" : "Scan QR with camera"}
       </button>
+
+      {cameraError && (
+        <p
+          role="alert"
+          className="warning row"
+          style={{ gap: 8, marginTop: 12 }}
+          data-testid="camera-denied-alert"
+        >
+          <CameraOff size={16} aria-hidden="true" />
+          <span>{cameraError}</span>
+        </p>
+      )}
+
       {camera && (
         <Suspense fallback="Starting camera…">
           <Camera
             constraints={scanConstraints}
             formats={["qr_code"]}
             sound={false}
-            onError={() => {
-              on(false);
-              message("Camera unavailable. Use the QR contents below.");
-            }}
+            onError={handleCameraError}
             onScan={(values) => {
               on(false);
               read(values[0].rawValue);
@@ -55,18 +143,55 @@ function Scan({ read }: { read: (text: string) => void }) {
           />
         </Suspense>
       )}
+
       <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          read(code);
-          set("");
-        }}
+        onSubmit={handleManualSubmit}
+        data-testid="manual-pickup-form"
+        style={{ marginTop: 16 }}
       >
         <label>
-          Or paste QR contents
-          <input value={code} onChange={(e) => set(e.target.value)} required />
+          <span className="row" style={{ gap: 6 }}>
+            <KeyRound size={14} aria-hidden="true" /> Manual token or QR contents
+          </span>
+          <input
+            value={tokenOrQr}
+            onChange={(e) => {
+              setManualError(null);
+              setTokenOrQr(e.target.value);
+            }}
+            placeholder="e.g. CB-042 or paste QR JSON"
+            data-testid="manual-token-input"
+            required
+          />
         </label>
-        <button className="btn">Use code</button>
+        <label>
+          Manual pickup code
+          <input
+            value={pickupCode}
+            onChange={(e) => {
+              setManualError(null);
+              setPickupCode(e.target.value);
+            }}
+            placeholder="6-digit pickup code (if not pasting QR JSON)"
+            data-testid="manual-pickup-code-input"
+          />
+        </label>
+        {manualError && (
+          <p
+            role="alert"
+            style={{ color: "var(--red-text)" }}
+            data-testid="manual-pickup-error"
+          >
+            {manualError}
+          </p>
+        )}
+        <button
+          type="submit"
+          className="btn"
+          data-testid="manual-collect-button"
+        >
+          Verify &amp; collect
+        </button>
       </form>
     </div>
   );
@@ -254,6 +379,10 @@ export function Staff() {
       )}
       {tab === 1 && (
         <Scan
+          orders={q.orders}
+          onCollect={(order, pickupCode) =>
+            mutate("/orders/" + order._id, { status: "COLLECTED", pickupCode })
+          }
           read={(text) => {
             try {
               const { id, pickupCode } = JSON.parse(text);

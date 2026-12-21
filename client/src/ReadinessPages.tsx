@@ -302,7 +302,9 @@ export function SupportPage() {
   const { data: tickets, refetch } = useData<Ticket[]>("/support/tickets");
 
   const [category, setCategory] = useState<Ticket["category"]>("order");
-  const [token, setToken] = useState("");
+  const [token, setToken] = useState(
+    () => new URLSearchParams(window.location.search).get("token") ?? "",
+  );
   const [subject, setSubject] = useState("");
   const [description, setDescription] = useState("");
 

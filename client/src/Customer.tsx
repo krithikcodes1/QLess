@@ -1128,6 +1128,14 @@ export function Track({ guest = false }) {
         {o.status === "CANCELLED_BY_STAFF" && (
           <p>Refunded · {o.history.at(-1)?.reason}</p>
         )}
+        {!guest && (
+          <Link
+            className="link"
+            to={"/support?token=" + encodeURIComponent(o.token)}
+          >
+            Report an issue with {o.token}
+          </Link>
+        )}
       </div>
     </div>
   );

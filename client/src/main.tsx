@@ -36,6 +36,7 @@ import {
   Track,
   WalletPage,
 } from "./Customer";
+import { StudentDirectUpiRoute } from "./DirectUpiCheckout";
 import { Staff, Counter, Admin, Board } from "./Staff";
 import {
   SupportPage,
@@ -68,6 +69,7 @@ function VerificationCode({
 }) {
   const { busy, run } = useAction();
   const [sent, setSent] = useState<{ previewCode?: string }>();
+  const [challengeError, setChallengeError] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
@@ -77,14 +79,24 @@ function VerificationCode({
   }, [seconds]);
   const send = () =>
     run(async () => {
-      const result = await api<{ previewCode?: string }>("/auth/challenge", {
-        purpose,
-        channel,
-        [channel]: target,
-      });
-      setCode("");
-      setSent(result);
-      setSeconds(30);
+      setChallengeError(null);
+      try {
+        const result = await api<{ previewCode?: string }>("/auth/challenge", {
+          purpose,
+          channel,
+          [channel]: target,
+        });
+        setCode("");
+        setSent(result);
+        setSeconds(30);
+      } catch (err) {
+        setChallengeError(
+          err instanceof Error
+            ? err.message
+            : "Could not send verification code.",
+        );
+        throw err;
+      }
     });
   return (
     <div style={{ marginBottom: 18 }}>
@@ -102,6 +114,11 @@ function VerificationCode({
               ? "Resend code"
               : "Send verification code"}
       </button>
+      {challengeError && (
+        <p role="alert" style={{ color: "var(--red-text)" }}>
+          {challengeError}
+        </p>
+      )}
       <p role="status">
         {sent?.previewCode
           ? `Demo inbox · ${sent.previewCode}`
@@ -129,11 +146,14 @@ function VerificationCode({
   );
 }
 
-function SignIn() {
+export function SignIn() {
   const { demo, localEmail, staging, domain, shops, cart, message } = useApp(),
     { run, busy } = useAction(),
-    nav = useNavigate();
+    nav = useNavigate(),
+    loc = useLocation();
+  const invited = new URLSearchParams(loc.search).get("invited") === "1";
   const [mfa, setMfa] = useState<{ enrollment?: Enrollment }>();
+  const [authError, setAuthError] = useState<string | null>(null);
   const [register, toggle] = useState(false);
   const [recover, reset] = useState(false),
     [regRole, setRegRole] = useState<
@@ -152,35 +172,43 @@ function SignIn() {
 
   const enter = (method: string, body: unknown) =>
     run(async () => {
-      const result = await api<{
-        mfaRequired?: boolean;
-        enrollment?: Enrollment;
-      }>("/auth/" + method, body);
-      if (method === "login" && result?.mfaRequired) {
-        setMfa(result);
-        return;
+      setAuthError(null);
+      try {
+        const result = await api<{
+          mfaRequired?: boolean;
+          enrollment?: Enrollment;
+        }>("/auth/" + method, body);
+        if (method === "login" && result?.mfaRequired) {
+          setMfa(result);
+          return;
+        }
+        setMfa(undefined);
+        if (method === "recover") {
+          reset(false);
+          message("Credentials updated. Sign in with your new password.");
+          return;
+        }
+        cache.clear();
+        const me = await cache.fetchQuery({
+          queryKey: ["/session"],
+          queryFn: () => api<Person>("/session"),
+        });
+        nav(
+          me.role === "student"
+            ? me.shops.length
+              ? "/staff/" + me.shops[0]._id
+              : cart.length
+                ? "/cart"
+                : "/home"
+            : "/" + me.role,
+          { replace: true },
+        );
+      } catch (err) {
+        setAuthError(
+          err instanceof Error ? err.message : "Authentication failed.",
+        );
+        throw err;
       }
-      setMfa(undefined);
-      if (method === "recover") {
-        reset(false);
-        message("Credentials updated. Sign in with your new password.");
-        return;
-      }
-      cache.clear();
-      const me = await cache.fetchQuery({
-        queryKey: ["/session"],
-        queryFn: () => api<Person>("/session"),
-      });
-      nav(
-        me.role === "student"
-          ? me.shops.length
-            ? "/staff/" + me.shops[0]._id
-            : cart.length
-              ? "/cart"
-              : "/home"
-          : "/" + me.role,
-        { replace: true },
-      );
     });
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -236,6 +264,18 @@ function SignIn() {
                 ? "Join QLess."
                 : "Welcome back."}
           </h2>
+          {invited && !register && !recover && (
+            <p role="status" data-testid="invite-accepted-banner">
+              Invitation accepted. Sign in again to activate your updated role
+              and permissions.
+            </p>
+          )}
+          {recover && (
+            <p role="status" data-testid="staff-recovery-notice">
+              Verify your registered email or mobile number with a 6-digit code
+              to reset your password and 4-digit ordering PIN.
+            </p>
+          )}
           <form
             key={String(recover) + register + regRole + channel}
             onSubmit={submit}
@@ -441,6 +481,15 @@ function SignIn() {
                   target={target}
                 />
               </>
+            )}
+            {authError && (
+              <p
+                role="alert"
+                style={{ color: "var(--red-text)" }}
+                data-testid="auth-error-alert"
+              >
+                {authError}
+              </p>
             )}
             <button disabled={busy} className="btn">
               {recover
@@ -800,6 +849,7 @@ function App() {
                     <Route path="/shops" element={<Discover />} />
                     <Route path="/shops/:shopId" element={<MenuPage />} />
                     <Route path="/cart" element={<Cart />} />
+                    <Route path="/upi-checkout" element={<StudentDirectUpiRoute />} />
                     <Route path="/wallet" element={<WalletPage />} />
                     <Route path="/orders" element={<Orders />} />
                     <Route path="/history" element={<Orders history />} />

@@ -37,7 +37,7 @@ if (!externalUri) {
     replSet: {
       count: 1,
       storageEngine: "wiredTiger",
-      args: ["--nounixsocket"],
+      ...(process.platform !== "win32" ? { args: ["--nounixsocket"] } : {}),
       ip: "127.0.0.1",
     },
     instanceOpts: [
